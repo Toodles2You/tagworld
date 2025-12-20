@@ -1,0 +1,14 @@
+../csprogs.dat
+
+#pragma autoproto
+#pragma flag enable iffloat
+#pragma flag enable ifvector
+#pragma flag enable vectorlogic
+#pragma flag enable lo
+#pragma flag enable subscope
+
+csdefs.qc
+constant.qc
+hud.qc
+music.qc
+view.qc

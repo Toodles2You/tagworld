@@ -1,0 +1,14 @@
+../menu.dat
+
+#pragma autoproto
+#pragma flag enable iffloat
+#pragma flag enable ifvector
+#pragma flag enable vectorlogic
+#pragma flag enable lo
+#pragma flag enable subscope
+#pragma target fte
+
+mdefs.qc
+sui_sys.qc
+main.qc
+menu.qc

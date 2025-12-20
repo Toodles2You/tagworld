@@ -1,0 +1,26 @@
+../qwprogs.dat
+
+#pragma autoproto
+#pragma flag enable iffloat
+#pragma flag enable ifvector
+#pragma flag enable vectorlogic
+#pragma flag enable lo
+#pragma flag enable subscope
+
+defs.qc
+constant.qc
+subs.qc
+combat.qc
+items.qc
+weapons.qc
+world.qc
+client.qc
+spectate.qc
+player.qc
+doors.qc
+buttons.qc
+triggers.qc
+plats.qc
+misc.qc
+server.qc
+tag.qc
