@@ -1,8 +1,11 @@
 static int menu_active;
 static int menu_ctrl;
 
+string version;
+
 void() m_init =
 {
+	version = cvar_string ("gameversion");
 	setcursormode (TRUE, "", [0, 0], cvar ("vid_conautoscale"));
 	current_menu = MENU_MAIN;
 	menu_ctrl = FALSE;
