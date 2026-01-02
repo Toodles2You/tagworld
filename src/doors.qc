@@ -36,17 +36,25 @@ Door.enemy chains from the master door through all doors linked in the chain.
 
 void() door_blocked =
 {
-	T_Damage (other, self, self, self.dmg);
-
 	// if a door has a negative wait, it would never come back if blocked, so
 	// let it just squash the object to death real fast
-	if (self.wait >= 0)
+	if (self.wait < 0 || self.items || self.targetname != "")
 	{
-		if (self.state == STATE_DOWN)
-			door_go_up ();
-		else
-			door_go_down ();
+		if (self.dmg != 0 && self.owner.attack_finished <= time)
+		{
+			T_Damage (other, self, self, self.dmg);
+			self.owner.attack_finished = time + 0.1;
+		}
+		return;
 	}
+
+	if (self.dmg != 0)
+		T_Damage (other, self, self, self.dmg);
+
+	if (self.state == STATE_DOWN)
+		door_go_up ();
+	else
+		door_go_down ();
 }
 
 void() door_hit_top =
@@ -80,6 +88,8 @@ void() door_go_down =
 
 void() door_go_up =
 {
+	string omessage;
+
 	if (self.state == STATE_UP)
 		return;
 
@@ -93,7 +103,12 @@ void() door_go_up =
 	self.state = STATE_UP;
 	SUB_CalcMove (self.pos2, self.speed, door_hit_top);
 
+	omessage = self.message;
+	self.message = ""; // door message are for touch only
+
 	SUB_UseTargets ();
+
+	self.message = omessage;
 }
 
 void() door_fire =
@@ -104,10 +119,6 @@ void() door_fire =
 	if (self.owner != self)
 		objerror ("door_fire: self.owner != self");
 
-	if (self.items)
-		sound (self, CHAN_ITEM, self.noise4, 1, ATTN_NORM);
-
-	self.message = ""; // no more message
 	oself = self;
 
 	if (self.spawnflags & DOOR_TOGGLE)
@@ -137,9 +148,6 @@ void() door_use =
 {
 	entity oself;
 
-	self.message = ""; // door message are for touch only
-	self.owner.message = "";
-	self.enemy.message = "";
 	oself = self;
 	self = self.owner;
 	door_fire ();
@@ -175,69 +183,75 @@ void() door_killed =
 
 void() door_touch =
 {
+	string s;
+
+	if (self.state != STATE_BOTTOM)
+		return;
 	if (other.classname != "player")
+		return;
+	if (other.health <= 0)
 		return;
 	if (self.owner.attack_finished > time)
 		return;
 
 	self.owner.attack_finished = time + 2;
 
-	if (self.owner.message != "")
-	{
-		centerprint (other, self.owner.message);
-		sound (other, CHAN_VOICE, "misc/talk.wav", 1, ATTN_NORM);
-	}
-
 	// key door stuff
 	if (!self.items)
+	{
+		if (self.owner.message != "")
+		{
+			centerprint (other, self.owner.message);
+			sound (other, CHAN_VOICE, "misc/talk.wav", 1, ATTN_NORM);
+		}
 		return;
+	}
 
 	// FIXME: blink key on player's status bar
 	if ((self.items & other.items) != self.items)
 	{
-		if (self.owner.items == IT_KEY1)
+		s = "";
+
+		if (self.owner.message != "")
+			s = self.owner.message;
+		else if ((self.items & IT_KEYS) == IT_KEYS)
 		{
 			if (world.worldtype == 2)
-			{
-				centerprint (other, "You need the silver keycard");
-				sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);
-			}
+				s = "You need the both keycards";
 			else if (world.worldtype == 1)
-			{
-				centerprint (other, "You need the silver runekey");
-				sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);
-			}
+				s = "You need the both runekeys";
 			else if (world.worldtype == 0)
-			{
-				centerprint (other, "You need the silver key");
-				sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);
-			}
+				s = "You need the both keys";
 		}
-		else
+		else if ((self.items & IT_KEY1))
 		{
 			if (world.worldtype == 2)
-			{
-				centerprint (other, "You need the gold keycard");
-				sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);
-			}
+				s = "You need the silver keycard";
 			else if (world.worldtype == 1)
-			{
-				centerprint (other, "You need the gold runekey");
-				sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);
-			}
+				s = "You need the silver runekey";
 			else if (world.worldtype == 0)
-			{
-				centerprint (other, "You need the gold key");
-				sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);
-			}
+				s = "You need the silver key";
+		}
+		else if ((self.items & IT_KEY2))
+		{
+			if (world.worldtype == 2)
+				s = "You need the gold keycard";
+			else if (world.worldtype == 1)
+				s = "You need the gold runekey";
+			else if (world.worldtype == 0)
+				s = "You need the gold key";
+		}
+
+		if (s != "")
+		{
+			centerprint (other, s);
+			sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);	
 		}
 		return;
 	}
 
-	other.items = other.items - self.items;
-	self.touch = SUB_Null;
-	if (self.enemy)
-		self.enemy.touch = SUB_Null; // get paired door
+	other.items &= ~self.items;
+	sound (self, CHAN_ITEM, self.noise4, 1, ATTN_NORM);
 	door_use ();
 }
 
@@ -282,7 +296,7 @@ void() LinkDoors =
 
 	if (self.enemy)
 		return; // already linked by another door
-	if (self.spawnflags & 4)
+	if (self.spawnflags & DOOR_DONT_LINK)
 	{
 		self.owner = self.enemy = self;
 		return; // don't want to link this door
@@ -427,10 +441,11 @@ void() func_door =
 	self.blocked = door_blocked;
 	self.use = door_use;
 
+	self.items = 0;
 	if (self.spawnflags & DOOR_SILVER_KEY)
-		self.items = IT_KEY1;
+		self.items |= IT_KEY1;
 	if (self.spawnflags & DOOR_GOLD_KEY)
-		self.items = IT_KEY2;
+		self.items |= IT_KEY2;
 
 	if (!self.speed)
 		self.speed = 100;
@@ -440,6 +455,8 @@ void() func_door =
 		self.lip = 8;
 	if (!self.dmg)
 		self.dmg = 2;
+	else if (self.dmg == -1)
+		self.dmg = 0;
 
 	self.pos1 = self.origin;
 
@@ -463,9 +480,6 @@ void() func_door =
 		self.takedamage = DAMAGE_YES;
 		self.th_die = door_killed;
 	}
-
-	if (self.items)
-		self.wait = -1;
 
 	self.touch = door_touch;
 

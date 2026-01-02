@@ -84,7 +84,7 @@ void(float track) Music_Play =
 		else
 			track = MUSIC_GAME;
 
-		music_resume_time = time + 2;
+		music_resume_time = time + 5;
 	}
 
 	music_track = track;

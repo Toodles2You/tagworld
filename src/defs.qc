@@ -238,6 +238,17 @@ float FL_ONGROUND = 512;
 float FL_PARTIALGROUND = 1024; // not all corners are valid
 float FL_WATERJUMP = 2048; // player jumping out of water
 float FL_JUMPRELEASED = 4096;
+float FL_DOUBLEJUMP = 8192;
+
+float MOVE_NORMAL = 0;
+float MOVE_NOMONSTERS = 1;
+float MOVE_MISSILE = 2;
+float MOVE_HITMODEL = 4;
+float MOVE_TRIGGERS = 16;
+float MOVE_EVERYTHING = 32;
+float MOVE_LAGGED = 64;
+float MOVE_ENTCHAIN = 128;
+float MOVE_OTHERONLY = 256;
 
 float MOVETYPE_NONE = 0;
 float MOVETYPE_WALK = 3; // player
@@ -293,6 +304,7 @@ vector VEC_HULL2_MIN = '-32 -32 -24';
 vector VEC_HULL2_MAX = '32 32 64';
 
 // protocol bytes
+float SVC_UPDATESTAT = 3;
 float SVC_TEMPENTITY = 23;
 float SVC_KILLEDMONSTER = 27;
 float SVC_FOUNDSECRET = 28;
@@ -302,6 +314,7 @@ float SVC_CDTRACK = 32;
 float SVC_SELLSCREEN = 33;
 float SVC_SMALLKICK = 34;
 float SVC_BIGKICK = 35;
+float SVC_UPDATESTATLONG = 38;
 float SVC_MUZZLEFLASH = 39;
 
 float TE_SPIKE = 0;
@@ -329,6 +342,15 @@ float CHAN_ITEM = 3;
 float CHAN_BODY = 4;
 float CHAN_NO_PHS_ADD = 8;
 
+float SOUNDFLAG_RELIABLE = 1;
+float SOUNDFLAG_FORCELOOP = 2;
+float SOUNDFLAG_NOSPACIALISE = 4;
+float SOUNDFLAG_NOREVERB = 32;
+float SOUNDFLAG_FOLLOW = 64;
+float SOUNDFLAG_NOREPLACE = 128;
+float SOUNDFLAG_UNICAST = 256;
+float SOUNDFLAG_SENDVELOCITY = 512;
+
 float ATTN_NONE = 0;
 float ATTN_NORM = 1;
 float ATTN_IDLE = 2;
@@ -338,8 +360,29 @@ float EF_BRIGHTLIGHT = 4;
 float EF_DIMLIGHT = 8;
 float EF_FLAG1 = 16;
 float EF_FLAG2 = 32;
+float EF_NODRAW = 16;
+float EF_ADDITIVE = 32;
 float EF_BLUE = 64;
 float EF_RED = 128;
+float EF_FULLBRIGHT = 512;
+float EF_NOSHADOW = 4096;
+float EF_NODEPTHTEST = 8192;
+float EF_GREEN = 262144;
+float EF_NOMODELFLAGS = 8388608;
+
+float MF_ROCKET = 1;
+float MF_GRENADE = 2;
+float MF_GIB = 4;
+float MF_ROTATE = 8;
+float MF_TRACER = 16;
+float MF_ZOMGIB = 32;
+float MF_TRACER2 = 64;
+float MF_TRACER3 = 128;
+
+float SPAWNFLAG_NOT_EASY = 256;
+float SPAWNFLAG_NOT_MEDIUM = 512;
+float SPAWNFLAG_NOT_HARD = 1024;
+float SPAWNFLAG_NOT_DEATHMATCH = 2048;
 
 float MSG_BROADCAST = 0; // unreliable to all
 float MSG_ONE = 1; // reliable to one (msg_entity)
@@ -361,12 +404,15 @@ float MULTICAST_PVS_R = 5;
 
 // globals
 
+float super_secrets;
+
 float movedist;
 float gameover; // set when a rule exits
 
 entity activator; // the entity that activated a trigger or brush
 
 entity damage_attacker; // set by T_Damage
+entity damage_inflictor;
 
 // world (FIXME: make globals)
 .string wad;
@@ -409,6 +455,10 @@ float AS_MISSILE = 4;
 
 .float maxspeed;
 .float gravity;
+.float scale;
+.float fatness;
+.float alpha;
+.float modelflags;
 
 .float attack_finished;
 .float pain_finished;
@@ -425,6 +475,9 @@ float AS_MISSILE = 4;
 .float fly_sound;
 
 .float axhitme;
+
+.float secrets;
+.float secretflags;
 
 // set to time + 1 whenever a client fires a weapon or takes damage.
 // Used to alert monsters that otherwise would let the player go
@@ -481,7 +534,7 @@ void(entity e, string m) setmodel = #3;
 void(entity e, vector min, vector max) setsize = #4;
 void() break = #6;
 float() random = #7; // returns 0 - 1
-void(entity e, float chan, string samp, float vol, float atten) sound = #8;
+void(entity e, float chan, string samp, float vol, float atten, optional float speedpct, optional float flags, optional float timeofs) sound = #8;
 vector(vector v) normalize = #9;
 void(string e) error = #10;
 void(string e) objerror = #11;
@@ -541,6 +594,10 @@ void(float to, float f) WriteAngle = #57;
 void(float to, string s) WriteString = #58;
 void(float to, entity s) WriteEntity = #59;
 
+float(float angle) sin = #60;
+float(float angle) cos = #61;
+float(float value) sqrt = #62;
+
 void(float step) movetogoal = #67;
 
 string(string s) precache_file = #68; // no effect except for -copy
@@ -566,9 +623,17 @@ string(entity e, string key) infokey = #80; // world = server info
 float(string s) stof = #81;
 void(vector where, float set) multicast = #82;
 
+float(float a, float b, ...) min = #94;
+float(float a, float b, ...) max = #95;
+float(float minimum, float val, float maximum) bound = #96;
+
+float(float value, float exp) pow = #97;
+
 float(string extname) checkextension = #99;
 float(__variant funcref) checkbuiltin = #0;
 float(string builtinname) builtin_find = #100;
+
+float(float number, float quantity) bitshift = #218;
 
 void(float num, float type, .__variant fld) clientstat = #232;
 void(float num, float type, string name) globalstat = #233;

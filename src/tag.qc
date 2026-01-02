@@ -17,27 +17,56 @@
     See file, 'COPYING', for details.
 */
 
+#define TAG_COLOR_ANY -1
+
+#define TAG_TEAM_IT 1
 #define TAG_COLOR_IT_TOP 0
 #define TAG_COLOR_IT_BOTTOM 0
 
+#define TAG_TEAM_NOT 0
 #define TAG_COLOR_NOT_TOP 1
 #define TAG_COLOR_NOT_BOTTOM 6
 
-#define TAG_PARTICLE_COLOR 15
+#define TAG_PARTICLE_COLOR 0
 
-#define TAG_ROUND_TIME 600
+#define TAG_ROUND_TIME 300
+#define TAG_WAIT_TIME 10
+#define TAG_PREROUND_TIME 5
 #define TAG_SPEED_TIME 30
+#define TAG_TRANSFER_BUFF_TIME 5
+#define TAG_TRANSFER_NERF_TIME 2
 
 float round_time;
+float wait_time;
 float tag_check_time;
 
 .float tag_time;
 .float tag_save;
 .float tag_epoch;
 
+#if 0
+.float atopcolor, abottomcolor;
+#endif
+
 float(entity client) IsPlayerTagged =
 {
-	return (client.items & IT_AXE);
+	return (client.items & IT_AXE) != 0;
+}
+
+void(entity client, float amount) ModifyTagTime =
+{
+	float save;
+
+	if (amount == 0)
+		return;
+
+	save = client.tag_save;
+	if (IsPlayerTagged (client))
+		save += time - client.tag_epoch;
+
+	client.tag_save = max (save + amount, 0);
+	client.tag_epoch = time;
+	client.tag_time = client.tag_save;
 }
 
 static float() GetPlayerCount =
@@ -92,39 +121,103 @@ static void() UpdateFrags =
 	}
 }
 
-void(entity client) ResetTagStats =
+void(entity client, float late) ResetTagStats =
 {
 	client.tag_time = 0;
-	client.tag_save = 0;
+	if (late)
+		// add half the time the player wasn't in the round
+		client.tag_save = bound (0, TAG_ROUND_TIME - (round_time - time), TAG_ROUND_TIME) * 0.5;
+	else
+		client.tag_save = 0;
 	client.tag_epoch = 0;
 	client.frags = 0;
 }
 
+void(entity client) CheckTagPauseTime =
+{
+	float delta;
+
+	delta = round_time - time;
+
+	if (delta <= TAG_ROUND_TIME)
+		return;
+
+	delta -= TAG_ROUND_TIME;
+
+	client.pausetime = time + delta;
+}
+
 static void() TagStart =
 {
-	entity ent;
+	entity ent, oldself;
 
-	round_time = time + TAG_ROUND_TIME;
+	round_time = time + TAG_ROUND_TIME + TAG_PREROUND_TIME;
+	wait_time = 0;
 
 	for (ent = nextent (world); ent != world; ent = nextent (ent))
 	{
 		if (!(ent.flags & FL_CLIENT))
 			continue;
 
-		ResetTagStats (ent);
+		ent.solid = SOLID_NOT;
 	}
 
-	tag_check_time = time + 10;
+	for (ent = nextent (world); ent != world; ent = nextent (ent))
+	{
+		if (!(ent.flags & FL_CLIENT))
+			continue;
+
+		ResetTagStats (ent, FALSE);
+
+		oldself = self;
+		self = ent;
+
+		respawn ();
+
+		self = oldself;
+	}
+
+	tag_check_time = time + TAG_PREROUND_TIME;
+
+	// allow any dormant items to respawn
+	RegenerateDormantItems ();
+}
+
+void() RequestTagStart =
+{
+	if (wait_time > time)
+		return;
+	if (round_time > 0)
+		return;
+	if (intermission_running || gameover)
+		return;
+	// todo: voting system
+	TagStart ();
+}
+
+void() RequestTagEnd =
+{
+	if (wait_time > time)
+		return;
+	if (round_time > 0)
+		return;
+	if (intermission_running || gameover)
+		return;
+	// todo: voting system
+	NextLevel (FALSE);
 }
 
 void() TagPrecache =
 {
-	TagStart ();
+	wait_time = time + TAG_WAIT_TIME;
 }
 
 void() QueueTagCheck =
 {
 	if (intermission_running || gameover)
+		return;
+
+	if (round_time <= 0)
 		return;
 
 	if (tag_check_time != 0)
@@ -133,21 +226,67 @@ void() QueueTagCheck =
 	tag_check_time = time + 2;
 }
 
-static void(entity client, float top, float bottom) SetPlayerColor =
+static void(entity client, float changing, float tm, float top, float bottom) CheckPlayerAlliance =
 {
+	float team;
+#if 0
 	float topcolor, bottomcolor;
+#endif
 
+	client.skin = tm;
+
+	team = stof (infokey (client, "team"));
+
+	// enforce teams so fte lets me use the autoid feature
+	if (tm != team)
+	{
+		stuffcmd (client, "team ");
+		stuffcmd (client, ftos (tm));
+		stuffcmd (client, "\n");
+	}
+
+#if 0
 	topcolor = stof (infokey (client, "topcolor"));
 	bottomcolor = stof (infokey (client, "bottomcolor"));
 
+	if (top == TAG_COLOR_ANY)
+	{
+		if (changing)
+		{
+			// use cached colors
+			topcolor = self.atopcolor;
+			bottomcolor = self.abottomcolor;
+		}
+
+		// ensure the player isn't trying to use tagged colors
+
+		if (topcolor == TAG_COLOR_IT_TOP)
+			top = TAG_COLOR_NOT_TOP;
+		else
+			top = topcolor;
+
+		if (bottomcolor == TAG_COLOR_IT_BOTTOM)
+			bottom = TAG_COLOR_NOT_BOTTOM;
+		else
+			bottom = bottomcolor;
+	}
+
 	if (topcolor == top && bottomcolor == bottom)
 		return;
+
+	if (!changing)
+	{
+		// cache colors
+		self.atopcolor = topcolor;
+		self.abottomcolor = bottomcolor;
+	}
 
 	stuffcmd (client, "color ");
 	stuffcmd (client, ftos (top));
 	stuffcmd (client, " ");
 	stuffcmd (client, ftos (bottom));
 	stuffcmd (client, "\n");
+#endif
 }
 
 static void(entity client, float tagged, entity attacker) SetPlayerTagged =
@@ -173,22 +312,12 @@ static void(entity client, float tagged, entity attacker) SetPlayerTagged =
 
 		client.items |= IT_AXE;
 
-		// remove powerups
-		client.items &= ~(IT_INVISIBILITY | IT_INVULNERABILITY | IT_SUIT | IT_QUAD);
-		client.invisible_time = 0;
-		client.invisible_finished = 0;
-		client.invincible_time = 0;
-		client.invincible_finished = 0;
-		client.rad_time = 0;
-		client.radsuit_finished = 0;
-		client.super_time = 0;
-		client.super_damage_finished = 0;
-		client.effects &= ~EF_DIMLIGHT;
-		client.modelindex = modelindex_player;
+		RemovePowerups (client, FALSE);
 
-		SetPlayerColor (client, TAG_COLOR_IT_TOP, TAG_COLOR_IT_BOTTOM);
+		CheckPlayerAlliance (client, TRUE, TAG_TEAM_IT, TAG_COLOR_IT_TOP, TAG_COLOR_IT_BOTTOM);
 
 		client.air_finished = time;
+		client.swim_flag = time;
 		client.show_hostile = time;
 
 		oldself = self;
@@ -215,13 +344,15 @@ static void(entity client, float tagged, entity attacker) SetPlayerTagged =
 
 		client.items &= ~IT_AXE;
 
-		SetPlayerColor (client, TAG_COLOR_NOT_TOP, TAG_COLOR_NOT_BOTTOM);
+		CheckPlayerAlliance (client, TRUE, TAG_TEAM_NOT, TAG_COLOR_ANY, TAG_COLOR_ANY);
 
 		if (!client.solid)
 			return;
 
 		if (client.health <= 0)
 			return;
+
+		client.air_finished = time;
 
 		oldself = self;
 		self = client;
@@ -230,7 +361,7 @@ static void(entity client, float tagged, entity attacker) SetPlayerTagged =
 
 		self = oldself;
 
-		centerprint (client, "You're no longer It!");
+		centerprint (client, "You are no longer It!");
 	}
 }
 
@@ -262,47 +393,10 @@ float(entity to, entity from) TransferTag =
 	SetPlayerTagged (to, TRUE, from);
 	SetPlayerTagged (from, FALSE, world);
 
+	// allow any dormant items to respawn
+	RegenerateDormantItems ();
+
 	return TRUE;
-}
-
-void(entity targ, entity inflictor, entity attacker, float damage) T_Tag =
-{
-	vector dir;
-
-	if (!targ.takedamage)
-		return;
-
-	// used by buttons and triggers to set activator for target firing
-	damage_attacker = attacker;
-
-	// add to the damage total for clients, which will be sent as a single
-	// message at the end of the frame
-	if (targ.flags & FL_CLIENT)
-	{
-		targ.dmg_take = targ.dmg_take + ceil (damage);
-		targ.dmg_inflictor = inflictor;
-	}
-
-	if ((inflictor != world) && (targ.movetype == MOVETYPE_WALK))
-	{
-		dir = targ.origin - (inflictor.absmin + inflictor.absmax) * 0.5;
-		dir = normalize (dir);
-		targ.velocity = targ.velocity + dir * damage * 8;
-	}
-
-	if (targ.flags & FL_GODMODE)
-		return;
-	if (targ.invincible_finished >= time)
-	{
-		if (targ.invincible_sound < time)
-		{
-			sound (targ, CHAN_ITEM, "items/protect3.wav", 1, ATTN_NORM);
-			targ.invincible_sound = time + 2;
-		}
-		return;
-	}
-
-	TransferTag (targ, attacker);
 }
 
 static float() TagRandomPlayer =
@@ -329,7 +423,7 @@ static float() TagRandomPlayer =
 	if (count == 0)
 		return FALSE; // no players to tag
 
-	count = rint (random (0, count - 1));
+	count = randomi (0, count - 1);
 
 	for (ent = nextent (world); ent != world; ent = nextent (ent))
 	{
@@ -361,7 +455,9 @@ static void() TagEnd =
 	entity ent, client;
 	float best;
 
-	round_time = 0;
+	round_time = -1;
+	wait_time = 0;
+	tag_check_time = 0;
 
 	// determine which player has the lowest tag time
 	// todo: handle ties, i guess
@@ -387,6 +483,7 @@ static void() TagEnd =
 		bprint (PRINT_HIGH, "Nobody ");
 	bprint (PRINT_HIGH, " won the round\n");
 
+#if 0
 	for (ent = nextent (world); ent != world; ent = nextent (ent))
 	{
 		if (!(ent.flags & FL_CLIENT))
@@ -397,10 +494,11 @@ static void() TagEnd =
 		else
 			centerprint (ent, "You lose...");
 	}
+#endif
 
 	UpdateFrags ();
 
-	NextLevel ();
+	NextLevel (TRUE);
 }
 
 void() TagThink =
@@ -408,7 +506,7 @@ void() TagThink =
 	if (intermission_running || gameover)
 		return;
 
-	if (round_time != 0 && round_time <= time)
+	if (round_time > 0 && round_time <= time)
 	{
 		TagEnd ();
 		return;
@@ -419,7 +517,12 @@ void() TagThink =
 		tag_check_time = 0;
 
 		if (GetTaggedPlayerCount () == 0)
+		{
 			TagRandomPlayer ();
+
+			// allow any dormant items to respawn
+			RegenerateDormantItems ();
+		}
 	}
 
 	UpdateFrags ();
@@ -427,12 +530,13 @@ void() TagThink =
 
 void() CheckTag =
 {
-	vector org;
+	float air_time, swim_time;
+	vector org, vel;
 
 	if (IsPlayerTagged (self))
-		SetPlayerColor (self, TAG_COLOR_IT_TOP, TAG_COLOR_IT_BOTTOM);
+		CheckPlayerAlliance (self, FALSE, TAG_TEAM_IT, TAG_COLOR_IT_TOP, TAG_COLOR_IT_BOTTOM);
 	else
-		SetPlayerColor (self, TAG_COLOR_NOT_TOP, TAG_COLOR_NOT_BOTTOM);
+		CheckPlayerAlliance (self, FALSE, TAG_TEAM_NOT, TAG_COLOR_ANY, TAG_COLOR_ANY);
 
 	if (intermission_running || gameover)
 		return;
@@ -443,25 +547,53 @@ void() CheckTag =
 	if (self.health <= 0)
 		return;
 
+	swim_time = time - self.swim_flag;
+
+	// decrease max speed after being tagged
+	if (swim_time <= TAG_TRANSFER_NERF_TIME)
+		self.maxspeed *= 0.9;
+
 	if (!IsPlayerTagged (self))
+	{
+		// increase max speed after transferring tag
+
+		// nerf overrides buff to slow players repeatedly poking each other
+		if (swim_time > TAG_TRANSFER_NERF_TIME)
+		{
+			air_time = time - self.air_finished;
+
+			if (air_time <= TAG_TRANSFER_BUFF_TIME)
+				self.maxspeed *= 1.1;
+		}
 		return;
+	}
 
 	// add in the new time
 	self.tag_time += time - self.tag_epoch;
 
+	air_time = time - self.air_finished;
+
 	// increase max speed if tagged for long enough
-	if (time - self.air_finished >= TAG_SPEED_TIME)
-		self.maxspeed *= 1.25;
+	if (air_time >= TAG_SPEED_TIME)
+		self.maxspeed *= 1.2;
 
 	if ((extensions & 2) && self.show_hostile <= time)
 	{
 		self.show_hostile = time + 0.1;
 
-		// emit stink particles
-		org_x = random (self.mins_x, self.maxs_x);
-		org_y = random (self.mins_y, self.maxs_y);
-		org_z = random (self.mins_z, self.maxs_z);
-		org = self.origin + org * 0.5;
-		particle (org, '0 0 1', TAG_PARTICLE_COLOR, 20);
+		vel = self.velocity;
+		vel_z = 0;
+
+		if (vlen (vel) >= 240)
+		{
+			org_x = random (self.mins_x, self.maxs_x);
+			org_y = random (self.mins_y, self.maxs_y);
+			org_z = random (self.mins_z, 8);
+			org = self.origin + org * 0.5;
+			org -= vel * 0.025;
+
+			// emit stink particles
+			particle (org, '0 0 1', TAG_PARTICLE_COLOR, 20);
+		}
 	}
 }

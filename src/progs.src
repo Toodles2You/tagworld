@@ -13,6 +13,7 @@ subs.qc
 combat.qc
 items.qc
 weapons.qc
+impulse.qc
 world.qc
 client.qc
 spectate.qc
@@ -22,5 +23,7 @@ buttons.qc
 triggers.qc
 plats.qc
 misc.qc
+traps.qc
 server.qc
 tag.qc
+jump.qc

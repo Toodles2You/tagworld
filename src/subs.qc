@@ -17,6 +17,21 @@
     See file, 'COPYING', for details.
 */
 
+// chicanery required for inconsistent behavior of random between engines
+float(float mn, float mx) randomi =
+{
+	float x;
+	x = random (mn, mx + 1);
+	x = min (x, mx);
+	x = floor (x);
+	return x;
+}
+
+float(string name) cvari =
+{
+	return floor (cvar (name));
+}
+
 void() SUB_Null = {}
 
 void(entity attacker, float damage) SUB_null_pain = {}

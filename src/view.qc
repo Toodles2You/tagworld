@@ -50,7 +50,8 @@ void(float vwidth, float vheight, float notmenu) CSQC_UpdateView =
 	setproperty (VF_MIN, '0 0 0');
 	setproperty (VF_SIZE, virtsize);
 	setproperty (VF_DRAWENGINESBAR, FALSE);
-	setproperty (VF_DRAWCROSSHAIR, TRUE);
+	// only draw crosshair if we have a weapon
+	setproperty (VF_DRAWCROSSHAIR, getstatf (STAT_WEAPONMODELI, 0, 23) != 0);
 	renderscene ();
 
 	if (ancient_api)

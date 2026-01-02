@@ -115,6 +115,11 @@ float(float evtype, float scanx, float chary, float devid) Menu_InputEvent =
 			CloseMenu ();
 			return TRUE;
 		}
+		case "toggleconsole":
+		{
+			localcmd ("toggleconsole\n");
+			return TRUE;
+		}
 		}
 	}
 	return FALSE;

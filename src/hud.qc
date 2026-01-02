@@ -22,7 +22,7 @@ static const string sb_items[] =
 	"gfx/sb_key1",
 	"gfx/sb_key2",
 	"gfx/sb_invis.lmp",
-	"gfx/sb_invuln",
+	"gfx/sb_invuln.lmp",
 	"gfx/sb_suit.lmp",
 	"gfx/sb_quad.lmp",
 };
@@ -30,8 +30,10 @@ static const string sb_items[] =
 static float stat_items;
 static float stat_items2;
 static float stat_health;
+static float stat_round_time;
 static float item_gettime[23];
 static float prev_intermission;
+static float respawn_time;
 
 static void() Sbar_Init =
 {
@@ -46,7 +48,7 @@ static void() Sbar_Init =
 
 static void() Sbar_UpdateStats =
 {
-	float prev_items, prev_health, f;
+	float prev_items, prev_health, f, prev_round_time;
 
 	prev_items = stat_items;
 	stat_items = getstatf (STAT_ITEMS, 0, 23);
@@ -57,20 +59,29 @@ static void() Sbar_UpdateStats =
 			if ((stat_items & (1 << f)) && !(prev_items & (1 << f)))
 				item_gettime[f] = time;
 
-	// update music for tagged state
-	if ((stat_items & IT_AXE) != (prev_items & IT_AXE))
+	prev_round_time = stat_round_time;
+	stat_round_time = getstatf (STAT_ROUNDTIME);
+
+	if (stat_round_time > 0)
 	{
-		if (stat_items & IT_AXE)
-			Music_Play (MUSIC_IT);
-		else
-			Music_Play (MUSIC_GAME);
+		if (prev_round_time <= 0)
+			Music_Play (MUSIC_START);
+
+		// update music for tagged state
+		if ((stat_items & IT_AXE) != (prev_items & IT_AXE))
+		{
+			if (stat_items & IT_AXE)
+				Music_Play (MUSIC_IT);
+			else
+				Music_Play (MUSIC_GAME);
+		}
 	}
 
 	prev_health = stat_health;
 	stat_health = getstatf (STAT_HEALTH);
 
-	if (prev_health <= 0 && stat_health > 0)
-		Music_Play (MUSIC_START);
+	if (prev_health > 0 && stat_health <= 0)
+		respawn_time = time + 5;
 }
 
 static void(vector pos, float value) drawdigit =
@@ -103,6 +114,54 @@ static void(vector pos, string str) drawcenterstring =
 	drawrawstring (pos, str, '8 8 0', '1 1 1', 1);
 }
 
+static void(vector pos, float showscores, float alpha) Sbar_Scoreboard =
+{
+	vector pos2;
+	float delta, secs, mins, dividend, total;
+	string s;
+
+	pos2 = pos;
+
+	if (world.message != "")
+	{
+		pos2_y += 2;
+		drawcenterstring (pos2, world.message);
+		pos2_y += 8;
+	}
+
+	if (stat_round_time >= 0)
+	{
+		pos2_y += 2;
+		if (stat_round_time == 0)
+			drawcenterstring (pos2, "Waiting for players");
+		else
+		{
+			delta = stat_round_time - time;
+			if (delta < 0)
+				delta = 0;
+			mins = floor (delta / 60);
+			secs = floor (delta - mins * 60);
+			s = sprintf ("%1.0f:%02.0f", mins, secs);
+			drawcenterstring (pos2, s);
+		}
+		pos2_y += 8;
+	}
+
+	if (showscores || stat_health <= 0)
+	{
+		dividend = getstatf (STAT_FOUNDSECRETS);
+		total = getstatf (STAT_TOTALSECRETS);
+
+		if (total != 0 || dividend != 0)
+		{
+			pos2_y += 2;
+			s = sprintf ("Secrets: %.0f/%.0f", dividend, total);
+			drawcenterstring (pos2, s);
+			pos2_y += 8;
+		}
+	}
+}
+
 static void(float num, vector pos) Sbar_Item =
 {
 	drawpic (pos, sb_items[num], '32 32 0', '1 1 1', 1);
@@ -113,33 +172,29 @@ static void(vector pos, float alpha) Sbar_Inventory =
 	float i, width;
 	vector pos2;
 
-	width = 0;
+	width = 2;
 	for (i = 0; i < sb_items.length; i++)
 		if (stat_items & (IT_KEY1 << i))
-			width += 32;
+			width += 34;
 
 	pos2 = pos;
+	pos2_x += 2;
 	pos2_x -= width * 0.5;
 	for (i = 0; i < sb_items.length; i++)
 		if (stat_items & (IT_KEY1 << i))
 		{
 			Sbar_Item (i, pos2);
-			pos2_x += 32;
+			pos2_x += 34;
 		}
 }
 
-static void(vector pos, float alpha) Sbar_Round =
+static void(vector pos, float alpha) Sbar_Status =
 {
 	float delta, secs, mins;
 	string s;
 
-	delta = getstatf (STAT_ROUNDTIME, 0, 23) - time;
-	if (delta < 0)
-		delta = 0;
-	mins = floor (delta / 60);
-	secs = floor (delta - mins * 60);
-	s = sprintf ("%1.0f:%02.0f", mins, secs);
-	drawcenterstring (pos, s);
+	if (stat_round_time <= 0)
+		return;
 
 	delta = getstatf (STAT_TAGTIME, 0, 23);
 	if (delta < 0)
@@ -148,9 +203,29 @@ static void(vector pos, float alpha) Sbar_Round =
 	secs = floor (delta - mins * 60);
 	s = sprintf ("%1.0f:%02.0f", mins, secs);
 	// blinking arrow
-	if ((stat_items & IT_AXE) && (time & 1))
+	if ((stat_items & IT_AXE) && !(secs & 1))
 		s = sprintf ("\x0d %s  ", s);
-	drawcenterstring (pos + '0 10 0', s);
+	drawcenterstring (pos, s);
+
+	if (stat_health <= 0)
+	{
+		secs = ceil (respawn_time - time);
+		if (secs <= 0)
+			s = "Preparing to respawn";
+		else
+			s = sprintf ("Respawning in %.0f", secs);
+		drawcenterstring (pos - '0 10 0', s);
+	}
+	else if ((stat_items & IT_AXE))
+		drawcenterstring (pos - '0 10 0', "You're It!");
+	else
+		drawcenterstring (pos - '0 10 0', "Not It");
+}
+
+static void(vector pos, float alpha) Sbar_CommandPalette =
+{
+	drawcenterstring (pos - '0 10 0', "[F1] Start game");
+	drawcenterstring (pos, "[F2] Next level");
 }
 
 static void(vector virtsize, float showscores) Sbar_Draw =
@@ -167,29 +242,74 @@ static void(vector virtsize, float showscores) Sbar_Draw =
 	viewsize = cvar ("viewsize");
 	alpha = autocvar (scr_sbaralpha, 0.75);
 
-	if (viewsize < 120)
-		Sbar_Inventory (pos - '0 34 0', alpha);
+	pos_y -= 2;
+
+	if (viewsize < 110)
+	{
+		pos_y -= 34;
+		Sbar_Inventory (pos, alpha);
+		pos_y -= 2;
+	}
+
+	// todo: make this less of a hack
+	if (stat_round_time == 0 && time >= 10)
+	{
+		pos_y -= 10;
+		Sbar_CommandPalette (pos, alpha);
+		pos_y -= 12;
+	}
+	else if (viewsize < 120 || showscores || stat_health <= 0)
+	{
+		pos_y -= 10;
+		Sbar_Status (pos, alpha);
+		pos_y -= 12;
+	}
+
+	if (viewsize >= 110 && showscores)
+	{
+		pos_y -= 34;
+		Sbar_Inventory (pos, alpha);
+		pos_y -= 2;
+	}
 
 	pos_y = 0;
 
+	pos_y += 2;
+
 	if (viewsize < 120 || showscores || stat_health <= 0)
-		Sbar_Round (pos + '0 2 0', alpha);
+		Sbar_Scoreboard (pos, showscores, alpha);
 }
 
 static void(vector virtsize, float showscores) Sbar_DeathmatchScoreboard =
 {
-	float i, me, spectator, viewentity, alt;
+	float i, me, spectator, viewentity, alt, team, dividend, total, base, secs;
 	vector pos, topcolor;
-	string name;
+	string name, s;
 
 	if (!showscores && !intermission)
 		return;
 
-	pos_x = (virtsize_x - 320) * 0.5;
-	pos_y = 0;
-	pos_z = 0;
+	dividend = getstatf (STAT_FOUNDSECRETS);
+	total = getstatf (STAT_TOTALSECRETS);
 
-	pos_y += 24;
+	base = 2;
+
+	if (world.message != "" || stat_round_time >= 0 || total != 0 || dividend != 0)
+	{
+		if (world.message != "")
+			base += 10;
+		if (stat_round_time >= 0)
+			base += 10;
+		if (total != 0 || dividend != 0)
+			base += 10;
+		base += 2;
+	}
+
+	base += 2;
+
+	pos_x = (virtsize_x - 320) * 0.5;
+	pos_y = base;
+	pos_z = 0;
 
 	pos_x += 160;
 	pos_y += 26;
@@ -222,7 +342,11 @@ static void(vector virtsize, float showscores) Sbar_DeathmatchScoreboard =
 			}
 		}
 
-		topcolor = stov (getplayerkeyvalue (i, "topcolor_rgb"));
+		team = stof (getplayerkeyvalue (i, "team"));
+		if (team != 0)
+			topcolor = '0 0 0';
+		else
+			topcolor = stov (getplayerkeyvalue (i, "topcolor_rgb"));
 		if (alt)
 			topcolor *= 0.9;
 		alt = !alt;
@@ -237,19 +361,35 @@ static void(vector virtsize, float showscores) Sbar_DeathmatchScoreboard =
 	}
 
 	pos_x = (virtsize_x - 320) * 0.5;
-	pos_y = 24;
+	pos_y = base;
 
 	if (intermission && me == -1)
 		drawpic (pos + '16 0 0', "gfx/finale.lmp", '288 24 0', '1 1 1', 1);
 	else
 		drawpic (pos + '76 0 0', "gfx/ranking.lmp", '168 24 0', '1 1 1', 1);
 
-	if (intermission && prev_intermission != intermission)
+	if (intermission)
 	{
-		if (me >= -1)
-			Music_Play (MUSIC_VICTORY);
+		if (prev_intermission != intermission)
+		{
+			if (me >= -1)
+				Music_Play (MUSIC_VICTORY);
+			else
+				Music_Play (MUSIC_FAILURE);
+		}
+
+		pos_x = virtsize_x * 0.5;
+		pos_y = virtsize_y;
+
+		pos_y -= 12;
+
+		// todo: make this less of a hack
+		secs = ceil (intermission_time + 15 - time);
+		if (secs <= 0)
+			s = "Preparing to change level";
 		else
-			Music_Play (MUSIC_FAILURE);
+			s = sprintf ("Changing level in %.0f", secs);
+		drawcenterstring (pos, s);
 	}
 }
 
@@ -261,6 +401,17 @@ void(float apilevel, string enginename, float engineversion) CSQC_Init =
 
 void() CSQC_WorldLoaded =
 {
+	float f;
+
+	stat_items = 0;
+	stat_items2 = 0;
+	stat_health = 0;
+	stat_round_time = 0;
+	for (f = 0; f < 23; f++)
+		item_gettime[f] = 0;
+	prev_intermission = FALSE;
+	respawn_time = 0;
+
 	Music_Stop ();
 }
 

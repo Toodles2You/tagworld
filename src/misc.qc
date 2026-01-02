@@ -28,15 +28,15 @@ float START_OFF = 1;
 
 void() light_use =
 {
-	if (self.spawnflags & START_OFF)
+	if ((self.spawnflags & START_OFF))
 	{
 		lightstyle (self.style, "m");
-		self.spawnflags = self.spawnflags - START_OFF;
+		self.spawnflags &= ~START_OFF;
 	}
 	else
 	{
 		lightstyle (self.style, "a");
-		self.spawnflags = self.spawnflags + START_OFF;
+		self.spawnflags |= START_OFF;
 	}
 }
 
@@ -51,7 +51,7 @@ void() light =
 	if (self.style >= 32)
 	{
 		self.use = light_use;
-		if (self.spawnflags & START_OFF)
+		if ((self.spawnflags & START_OFF))
 			lightstyle (self.style, "a");
 		else
 			lightstyle (self.style, "m");
@@ -74,9 +74,51 @@ void() light_torch_small_walltorch =
 	makestatic (self);
 }
 
+void() misc_fireball =
+{
+	precache_model ("progs/lavaball.mdl");
+	self.classname = "fireball";
+	self.nextthink = time + (random () * 5);
+	self.think = fire_fly;
+	if (!self.speed)
+		self.speed = 1000;
+}
+
+void() fire_fly =
+{
+	entity fireball;
+
+	fireball = spawn ();
+	fireball.solid = SOLID_TRIGGER;
+	fireball.movetype = MOVETYPE_TOSS;
+	fireball.velocity = '0 0 1000';
+	fireball.velocity_x = (random () * 100) - 50;
+	fireball.velocity_y = (random () * 100) - 50;
+	fireball.velocity_z = self.speed + (random () * 200);
+	fireball.classname = "fireball";
+	setmodel (fireball, "progs/lavaball.mdl");
+	setsize (fireball, '0 0 0', '0 0 0');
+	setorigin (fireball, self.origin);
+	fireball.nextthink = time + 5;
+	fireball.think = SUB_Remove;
+	fireball.touch = fire_touch;
+
+	self.nextthink = time + (random () * 5) + 3;
+	self.think = fire_fly;
+}
+
+void() fire_touch =
+{
+	T_Damage (other, self, self, 20);
+	remove (self);
+}
+
 void() barrel_regen =
 {
 	self.model = self.mdl; // restore original model
+#if 1
+	self.alpha = 0;
+#endif
 	self.solid = SOLID_BBOX; // allow it to be touched again
 	self.health = self.max_health;
 	// play respawn sound
@@ -86,19 +128,49 @@ void() barrel_regen =
 
 void() barrel_explode =
 {
+	if (self.takedamage)
+	{
+		self.enemy = damage_attacker;
+
+		if (damage_inflictor.classname == "misc_explobox" ||
+			damage_inflictor.classname == "misc_explobox2")
+		{
+			self.think = barrel_delay;
+			self.nextthink = time + 0.3;
+			self.takedamage = DAMAGE_NO;
+			return;
+		}
+	}
+
 	particle (self.origin, '0 0 0', 75, 255);
 
-	WriteByte (MSG_BROADCAST, SVC_TEMPENTITY);
-	WriteByte (MSG_BROADCAST, TE_EXPLOSION);
-	WriteCoord (MSG_BROADCAST, self.origin_x);
-	WriteCoord (MSG_BROADCAST, self.origin_y);
-	WriteCoord (MSG_BROADCAST, self.origin_z + 32);
+	WriteByte (MSG_MULTICAST, SVC_TEMPENTITY);
+	WriteByte (MSG_MULTICAST, TE_EXPLOSION);
+	WriteCoord (MSG_MULTICAST, self.origin_x);
+	WriteCoord (MSG_MULTICAST, self.origin_y);
+	WriteCoord (MSG_MULTICAST, self.origin_z + 32);
+	multicast (self.origin + '0 0 32', MULTICAST_PHS);
 
+	self.mdl = self.model;
+#if 1
+	self.alpha = 0.075;
+#else
 	self.model = "";
+#endif
 	self.solid = SOLID_NOT;
+
+	T_RadiusDamage (self, self.enemy, 160, world);
+
+	self.enemy = world;
 
 	self.nextthink = time + 20;
 	self.think = barrel_regen;
+}
+
+void() barrel_delay =
+{
+	self.th_die ();
+	self.takedamage = DAMAGE_AIM;
 }
 
 void() misc_explobox =
@@ -111,17 +183,17 @@ void() misc_explobox =
 	self.origin += '16 16 0';
 	precache_model ("progs/b_explob.mdl");
 	setmodel (self, "progs/b_explob.mdl");
-	self.mdl = self.model;
 	setsize (self, '-16 -16 0', '16 16 40');
 	self.health = 20;
 	self.max_health = self.health;
 	self.th_die = barrel_explode;
 	self.takedamage = DAMAGE_AIM;
+	self.enemy = world;
 
 	if (self.angles_y == 0)
 		self.angles_y = 360 * random ();
 
-	self.origin_z = self.origin_z + 2;
+	self.origin_z += 2;
 	oldz = self.origin_z;
 	droptofloor (0, 0);
 	if (oldz - self.origin_z > 250)
@@ -143,17 +215,17 @@ void() misc_explobox2 =
 	self.origin += '16 16 0';
 	precache_model2 ("progs/b_exbox2.mdl");
 	setmodel (self, "progs/b_exbox2.mdl");
-	self.mdl = self.model;
 	setsize (self, '-16 -16 0', '16 16 32');
 	self.health = 20;
 	self.max_health = self.health;
 	self.th_die = barrel_explode;
 	self.takedamage = DAMAGE_AIM;
+	self.enemy = world;
 
 	if (self.angles_y == 0)
 		self.angles_y = 360 * random ();
 
-	self.origin_z = self.origin_z + 2;
+	self.origin_z += 2;
 	oldz = self.origin_z;
 	droptofloor (0, 0);
 	if (oldz - self.origin_z > 250)

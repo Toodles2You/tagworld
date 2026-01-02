@@ -18,6 +18,7 @@
 */
 
 nosave float extensions;
+nosave float cheats;
 
 void() main = {}
 
@@ -47,6 +48,9 @@ void() worldspawn =
 	}
 	else
 		dprint ("Engine does not support extensions\n");
+
+	if (cvari ("maxclients") < 2 || infokey (world, "*cheats") == "ON")
+		cheats = TRUE;
 
 	lastspawn = world;
 
@@ -89,6 +93,19 @@ void() worldspawn =
 	precache_sound ("weapons/axhit2.wav");
 	precache_sound ("player/axhit1.wav");
 	precache_sound ("player/axhit2.wav");
+
+	precache_sound ("player/step1.wav");
+	precache_sound ("player/step2.wav");
+	precache_sound ("player/step3.wav");
+	precache_sound ("player/step4.wav");
+
+	precache_sound ("items/protect2.wav");
+	precache_sound ("items/protect3.wav");
+	precache_sound ("items/suit2.wav");
+	precache_sound ("items/inv2.wav");
+	precache_sound ("items/inv3.wav");
+	precache_sound ("items/damage2.wav");
+	precache_sound ("items/damage3.wav");
 
 	precache_model ("progs/player.mdl");
 	precache_model ("progs/eyes.mdl");

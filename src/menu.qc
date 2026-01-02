@@ -92,7 +92,6 @@ static float(string id, vector pos, vector size, string text) DrawButton =
 	return sui_is_clicked (id);
 }
 
-
 static void(string id, vector pos, vector size, vector minmaxsteps, __inout float value) DrawSlider =
 {
 	sui_push_frame (pos, size);
@@ -141,6 +140,7 @@ static const name_command bindlist[] =
 	{"Walk", "+speed"},
 	{"Scoreboard", "+showscores"},
 	{"Chat", "messagemode"},
+	{"Respawn", "kill"},
 };
 
 static void(string id, vector pos, vector size, string name, string command) BindButton =
@@ -178,9 +178,90 @@ static vector binds_scroll;
 static string settings_name;
 static float settings_cursor;
 
+static const string settings_colors[] =
+{
+	"Trolley Grey",
+	"Chamoisee",
+	"Periwinkle",
+	"Olive",
+	"Burgundy",
+	"Cinnamon",
+	"Gold",
+	"Tumbleweed",
+	"Lavender Blue",
+	"Plum",
+	"Khaki",
+	"Viridian",
+	"Aureolin",
+	"0x0000FF",
+};
+
+static const vector settings_colors_rgb[] =
+{
+	[0xeb / 255.0f, 0xeb / 255.0f, 0xeb / 255.0f],
+	[0x8f / 255.0f, 0x6f / 255.0f, 0x23 / 255.0f],
+	[0x8b / 255.0f, 0x8b / 255.0f, 0xcb / 255.0f],
+	[0x6b / 255.0f, 0x6b / 255.0f, 0x0f / 255.0f],
+	[0x7f / 255.0f, 0x00 / 255.0f, 0x00 / 255.0f],
+	[0xaf / 255.0f, 0x67 / 255.0f, 0x23 / 255.0f],
+	[0xef / 255.0f, 0xcb / 255.0f, 0x1f / 255.0f],
+	[0xe3 / 255.0f, 0xb3 / 255.0f, 0x97 / 255.0f],
+	[0xab / 255.0f, 0x8b / 255.0f, 0xa3 / 255.0f],
+	[0xbb / 255.0f, 0x73 / 255.0f, 0x9f / 255.0f],
+	[0xdb / 255.0f, 0xc3 / 255.0f, 0xbb / 255.0f],
+	[0x6f / 255.0f, 0x83 / 255.0f, 0x7b / 255.0f],
+	[0xff / 255.0f, 0xf3 / 255.0f, 0x1b / 255.0f],
+	[0x00 / 255.0f, 0x00 / 255.0f, 0xff / 255.0f],
+};
+
+static float(string id, vector pos, vector size, string text, vector color, vector border) DrawColorButton =
+{
+	sui_push_frame (pos, size);
+	vector basecolor = sui_is_hovered (id) ? color + MENU_HIGHLIGHT * 0.25 : color;
+	basecolor = sui_is_held (id) ? color - MENU_DARKEN * 0.1 : basecolor;
+	sui_fill ([0, 0], size, basecolor, 0.6, 0);
+	sui_border_box ([0, 0], size, 1, border, 0.4, 0);
+
+	sui_set_align ([SUI_ALIGN_CENTER, SUI_ALIGN_CENTER]);
+	sui_text ([0, 0], MENU_TEXT_SMALL, text, MENU_TEXT_1, 1, 0);
+	sui_action_element ([0, 0], size, id, sui_noop, FALSE);
+	sui_pop_frame ();
+
+	return sui_is_clicked (id);
+}
+
+// todo: make this not suck
+static void(vector pos, vector size) DrawColors =
+{
+	float color;
+	string settings_color;
+	vector settings_color_rgb;
+
+	color = cvar ("topcolor");
+	if (color >= 0 && color < settings_colors.length)
+	{
+		settings_color = settings_colors[color];
+		settings_color_rgb = settings_colors_rgb[color];
+	}
+	else
+	{
+		settings_color = "Custom";
+		settings_color_rgb = MENU_BUTTON_BORDER;
+	}
+	sui_text (pos + [0, 2], MENU_TEXT_SMALL, "Color", MENU_TEXT_1, 1, 0);
+	if (DrawColorButton ("stg_color", pos + [42, 0], size - [42, 0], settings_color,
+			settings_color_rgb * 0.75, MENU_BUTTON_BORDER))
+	{
+		color++;
+		if (color >= settings_colors.length)
+			color = 0;
+		localcmd (sprintf ("color %.0f\n", color));
+	}
+}
+
 static void() ApplySettings =
 {
-	localcmd (strcat ("name ", settings_name, "\n"));
+	localcmd (strcat ("name \"", settings_name, "\"\n"));
 }
 
 static void() DrawSettings =
@@ -209,29 +290,32 @@ static void() DrawSettings =
 
 	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "Video", MENU_TEXT_1, 1, 0);
 	ypos += 16;
-	if (DrawButton ("fs_btn", [xpos, ypos], [width, 16], "Fullscreen"))
+	if (DrawButton ("fs_btn", [xpos, ypos], [width, 12], "Fullscreen"))
 	{
 		localcmd ("vid_fullscreen 2; vid_restart\n");
 	}
-	ypos += 20;
-	if (DrawButton ("wn_btn", [xpos, ypos], [width, 16], "Windowed"))
+	ypos += 16;
+	if (DrawButton ("wn_btn", [xpos, ypos], [width, 12], "Windowed"))
 	{
 		localcmd ("vid_fullscreen 0; vid_width 1024; vid_height 768; vid_restart\n");
 	}
-	ypos += 20;
+	ypos += 16;
 	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "Window can be resized.", MENU_TEXT_1, 0.8, 0);
-	ypos += 16 + 6;
+	ypos += 16 + 4;
 
 	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "Name", MENU_TEXT_1, 1, 0);
 	ypos += 16;
 	TextInputControl ("stg_name", [xpos, ypos], [width - 56, 12], 32, settings_name, settings_cursor);
 	if (DrawButton ("stg_apply", [xpos + width - 48, ypos], [48, 12], "Apply"))
 		ApplySettings ();
-	ypos += 16 + 6;
+	ypos += 16 + 4;
+
+	DrawColors ([xpos, ypos], [width, 12]);
+	ypos += 16;
 
 	sui_text ([xpos, ypos + 2], MENU_TEXT_SMALL, "Chat", MENU_TEXT_1, 1, 0);
 	float filtered = cvar ("msg_filter") == 3;
-	if (DrawButton ("stg_msg", [xpos + 40, ypos], [width - 40, 12], filtered ? "Hidden" : "Shown"))
+	if (DrawButton ("stg_msg", [xpos + 42, ypos], [width - 42, 12], filtered ? "Hidden" : "Shown"))
 		cvar_set ("msg_filter", filtered ? "0" : "3");
 	ypos += 16;
 
@@ -365,26 +449,28 @@ static void() DrawAbout =
 
 	float xpos = 0;
 	float ypos = 32;
-	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "Made in one week (sorta) for 7dfps 2025", MENU_TEXT_1, 1, 0);
+	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "Originally made in one week for 7dfps 2025", MENU_TEXT_1, 1, 0);
 
 	ypos += 24;
 	sui_text ([xpos, ypos], MENU_TEXT_MEDIUM, "The Team", MENU_TEXT_1, 1, 0);
-	ypos += 16;
+	ypos += 32;
 	for (float i = 0; i < about_credits.length; i++)
 	{
-		ypos += 16;
 		sui_text ([xpos, ypos], MENU_TEXT_SMALL, about_credits[i], MENU_TEXT_1, 1, 0);
+		ypos += 12;
 	}
 
-	ypos += 24;
+	ypos += 12;
 	sui_text ([xpos, ypos], MENU_TEXT_MEDIUM, "Special Thanks", MENU_TEXT_1, 1, 0);
 	ypos += 32;
 	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "id Software", MENU_TEXT_1, 1, 0);
-	ypos += 16;
+	ypos += 12;
 	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "FTE Team", MENU_TEXT_1, 1, 0);
-	ypos += 16;
+	ypos += 12;
+	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "LibreQuake contributors", MENU_TEXT_1, 1, 0);
+	ypos += 12;
 	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "shpuld", MENU_TEXT_1, 1, 0);
-	ypos += 16;
+	ypos += 12;
 	sui_text ([xpos, ypos], MENU_TEXT_SMALL, "Bair", MENU_TEXT_1, 1, 0);
 
 	sui_set_align ([SUI_ALIGN_START, SUI_ALIGN_END]);
@@ -443,7 +529,7 @@ static void() DrawMain =
 		ypos += 20;
 		if (DrawButton ("mm_host", [xpos, ypos], [size_x - 16, 16], "Host"))
 		{
-			localcmd ("exec host.cfg\n");
+			localcmd ("exec server.cfg\n");
 		}
 		ypos += 20;
 	}
@@ -464,9 +550,10 @@ static void() DrawMain =
 	{
 		localcmd (gaming ? "disconnect\n" : "quit\n");
 	}
-	sui_pop_frame ();
 
 	sui_set_default_kb_focus (gaming ? "mm_resume" : "mm_servers");
+
+	sui_pop_frame ();
 }
 
 void(vector size) DrawMenu =

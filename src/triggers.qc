@@ -17,6 +17,9 @@
     See file, 'COPYING', for details.
 */
 
+float SECRET_SUPER = 2;
+float SECRET_FOUND = 2048;
+
 void() trigger_reactivate =
 {
 	self.solid = SOLID_TRIGGER;
@@ -36,26 +39,126 @@ void() multi_wait =
 	}
 }
 
+static void(entity client) DiscoverSuperSecret =
+{
+	float i, client_secrets;
+
+	// inform the player of the existence of found super secrets
+	client_secrets = total_secrets;
+	for (i = 23; i > 23 - super_secrets; i--)
+		if ((client.secretflags & (1 << i)))
+			client_secrets++;
+
+#if 0
+	dprint ("trigger_secret: ");
+	dprint (ftos (client_secrets - total_secrets));
+	dprint (" / ");
+	dprint (ftos (super_secrets));
+	dprint (" super secrets\n");
+#endif
+
+	msg_entity = client;
+	WriteByte (MSG_ONE, SVC_UPDATESTAT);
+	WriteByte (MSG_ONE, STAT_TOTALSECRETS);
+	WriteByte (MSG_ONE, client_secrets);
+
+	if (self.message != "")
+	{
+		if (self.message == "You found a secret area!")
+			centerprint (client, "IT'S A SECRET\nTO EVERYBODY!");
+		else
+			centerprint (client, self.message);
+	}
+
+	if (self.noise != "")
+	{
+		if (self.noise == "misc/secret.wav")
+			sound (client, CHAN_VOICE, "misc/secret3.wav", 1, ATTN_NORM);
+		else
+			sound (client, CHAN_VOICE, self.noise, 1, ATTN_NORM);
+	}
+}
+
+static void(entity client) DiscoverSecret =
+{
+	if ((client.secretflags & self.secretflags))
+		return;
+
+	// update player secret stat
+	client.secrets++;
+
+	msg_entity = client;
+	WriteByte (MSG_ONE, SVC_UPDATESTAT);
+	WriteByte (MSG_ONE, STAT_FOUNDSECRETS);
+	WriteByte (MSG_ONE, client.secrets);
+
+#if 0
+	dprint ("trigger_secret: ");
+	dprint (ftos (client.secretflags));
+	dprint (" | ");
+	dprint (ftos (self.secretflags));
+#endif
+
+	client.secretflags |= self.secretflags;
+
+#if 0
+	dprint (" = ");
+	dprint (ftos (client.secretflags));
+	dprint ("\n");
+#endif
+
+	if ((self.spawnflags & SECRET_SUPER))
+		DiscoverSuperSecret (client);
+	else
+	{
+		if (self.message != "")
+			centerprint (client, self.message);
+		if (self.noise != "")
+			sound (client, CHAN_VOICE, self.noise, 1, ATTN_NORM);
+	}
+}
+
 // the trigger was just touched/killed/used
 // self.enemy should be set to the activator so it can be held through a delay
 // so wait for the delay time before firing
 void() multi_trigger =
 {
+	string omessage;
+
 	if (self.nextthink > time)
 	{
 		return;
 	}
 
+	omessage = self.message;
+
 	if (self.classname == "trigger_secret")
 	{
-		if (self.enemy.classname != "player")
+		if (!(self.enemy.flags & FL_CLIENT))
+			return;
+
+		DiscoverSecret (self.enemy);
+
+		// already found before; don't fire targets
+		if ((self.spawnflags & SECRET_FOUND))
 			return;
 		found_secrets = found_secrets + 1;
+#if 0
 		WriteByte (MSG_ALL, SVC_FOUNDSECRET);
-	}
+#endif
+		self.spawnflags |= SECRET_FOUND;
 
-	if (self.noise != "")
-		sound (self, CHAN_VOICE, self.noise, 1, ATTN_NORM);
+#if 0
+		dprint ("trigger_secret: firing targets\n");
+#endif
+
+		self.message = "";
+	}
+	else
+	{
+		if (self.noise != "")
+			sound (activator, CHAN_VOICE, self.noise, 1, ATTN_NORM);
+	}
 
 	// don't trigger again until reset
 	self.takedamage = DAMAGE_NO;
@@ -63,6 +166,12 @@ void() multi_trigger =
 	activator = self.enemy;
 
 	SUB_UseTargets ();
+
+	if (self.classname == "trigger_secret")
+	{
+		self.message = omessage;
+		return;
+	}
 
 	if (self.wait > 0)
 	{
@@ -163,7 +272,32 @@ void() trigger_relay =
 
 void() trigger_secret =
 {
-	total_secrets = total_secrets + 1;
+	if (total_secrets >= 23 - super_secrets)
+		objerror ("are they even secret at this point");
+
+	self.spawnflags &= ~SECRET_FOUND;
+
+	if ((self.spawnflags & SECRET_SUPER))
+	{
+		self.secrets = 23 - super_secrets;
+		super_secrets++;
+	}
+	else
+	{
+		self.secrets = total_secrets;
+		total_secrets++;
+	}
+	self.secretflags = 1 << self.secrets;
+
+#if 0
+	dprint ("trigger_secret: ");
+	dprint ("1 << ");
+	dprint (ftos (self.secrets));
+	dprint (" = ");
+	dprint (ftos (self.secretflags));
+	dprint ("\n");
+#endif
+
 	self.wait = -1;
 	if (self.message == "")
 		self.message = "You found a secret area!";
@@ -180,6 +314,9 @@ void() trigger_secret =
 		precache_sound ("misc/talk.wav");
 		self.noise = "misc/talk.wav";
 	}
+
+	if ((self.spawnflags & SECRET_SUPER))
+		precache_sound ("misc/secret3.wav");
 
 	trigger_multiple ();
 }
@@ -266,17 +403,44 @@ void(vector org) spawn_tfog =
 
 void() tdeath_touch =
 {
+	entity oldowner;
+
 	if (other == self.owner)
 		return;
 
-	// frag anyone who teleports in on top of an invincible player
 	if (other.classname == "player")
 	{
-		if (other.invincible_finished > time)
-			self.classname = "teledeath2";
 		if (self.owner.classname != "player")
-		{ // other monsters explode themselves
+		{
+			// other monsters explode themselves
 			T_Damage (self.owner, self, self, 50000);
+			return;
+		}
+
+		if (other.invincible_finished > time)
+		{
+			// frag anyone who teleports in on top of an invincible player
+
+			if (self.owner.invincible_finished > time)
+			{
+				self.classname = "teledeath3";
+
+				other.invincible_finished = 0;
+				self.owner.invincible_finished = 0;
+
+				T_Damage (other, self, self, 50000);
+			}
+			else
+				self.classname = "teledeath2";
+
+			oldowner = self.owner;
+			self.owner = other;
+
+			T_Damage (oldowner, self, self, 50000);
+
+			self.classname = "teledeath";
+			self.owner = oldowner;
+
 			return;
 		}
 	}
@@ -360,11 +524,9 @@ void() teleport_touch =
 	{
 		other.fixangle = 1;
 		other.teleport_time = time + 0.7;
-		if (other.flags & FL_ONGROUND)
-			other.flags = other.flags - FL_ONGROUND;
 		other.velocity = v_forward * 300;
 	}
-	other.flags = other.flags - other.flags & FL_ONGROUND;
+	other.flags &= ~FL_ONGROUND;
 }
 
 void() info_teleport_destination =
@@ -459,10 +621,11 @@ void() hurt_touch =
 {
 	if (other.takedamage)
 	{
-		self.solid = SOLID_NOT;
-		T_Damage (other, self, self, self.dmg);
-		self.think = hurt_on;
 		self.nextthink = time + 1;
+		self.think = hurt_on;
+		T_Damage (other, self, self, self.dmg);
+		if (self.nextthink != -1)
+			self.solid = SOLID_NOT;
 	}
 }
 
@@ -475,6 +638,7 @@ void() trigger_hurt =
 }
 
 float PUSH_ONCE = 1;
+float PUSH_START_OFF = 4;
 
 void() trigger_push_touch =
 {
@@ -493,43 +657,34 @@ void() trigger_push_touch =
 		}
 	}
 	if (self.spawnflags & PUSH_ONCE)
-		remove (self);
+	{
+		if (self.targetname != "")
+			self.solid = SOLID_NOT;
+		else
+			remove (self);
+	}
+}
+
+void() trigger_push_use =
+{
+	if (self.solid != SOLID_TRIGGER)
+		self.solid = SOLID_TRIGGER;
+	else
+		self.solid = SOLID_NOT;
 }
 
 void() trigger_push =
 {
 	InitTrigger ();
+	if ((self.spawnflags & PUSH_START_OFF))
+	{
+		self.solid = SOLID_NOT;
+		if (self.targetname == "")
+			objerror ("no targetname");
+	}
 	precache_sound ("ambience/windfly.wav");
 	self.touch = trigger_push_touch;
+	self.use = trigger_push_use;
 	if (!self.speed)
 		self.speed = 1000;
-}
-
-void() trigger_monsterjump_touch =
-{
-	if (other.flags & (FL_MONSTER | FL_FLY | FL_SWIM) != FL_MONSTER)
-		return;
-
-	// set XY even if not on ground, so the jump will clear lips
-	other.velocity_x = self.movedir_x * self.speed;
-	other.velocity_y = self.movedir_y * self.speed;
-
-	if (!(other.flags & FL_ONGROUND))
-		return;
-
-	other.flags = other.flags - FL_ONGROUND;
-
-	other.velocity_z = self.height;
-}
-
-void() trigger_monsterjump =
-{
-	if (!self.speed)
-		self.speed = 200;
-	if (!self.height)
-		self.height = 200;
-	if (self.angles == '0 0 0')
-		self.angles = '0 360 0';
-	InitTrigger ();
-	self.touch = trigger_monsterjump_touch;
 }

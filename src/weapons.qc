@@ -50,53 +50,48 @@ void() W_FireAxe =
 {
 	vector source;
 	entity hit;
-	vector org, dir;
+	vector org;
 
 	makevectors (self.v_angle);
 	source = self.origin + self.view_ofs;
-	traceline (source, source + v_forward * 64, FALSE, self);
+	traceline (source, source + v_forward * 64, MOVE_LAGGED, self);
 	if (trace_fraction == 1.0)
 		return;
 
 	hit = trace_ent;
 	org = trace_endpos - v_forward * 4;
 
-	if (hit.flags & FL_CLIENT)
-	{
-		if (hit.radsuit_finished > time)
-		{
-			// block attacks from the front
-
-			dir = v_right;
-			makevectors (hit.v_angle);
-
-			if (crossproduct (dir, v_forward) <= 0)
-			{
-				sound (self, CHAN_WEAPON, "player/axhit2.wav", 1, ATTN_NORM);
-				SpawnGunshot (org);
-				return;
-			}
-		}
-		// tag players
+	if (hit != world)
 		hit.axhitme = TRUE;
+	if (T_Damage (hit, self, self, 20))
+	{
 		W_AxeHitSound ();
 		SpawnBlood (org, '0 0 0', 20);
-		T_Tag (hit, self, self, 20);
-		hit.axhitme = FALSE;
-	}
-	else if (SUB_ShouldBleed (hit))
-	{
-		hit.axhitme = TRUE;
-		W_AxeHitSound ();
-		SpawnBlood (org, '0 0 0', 20);
-		T_Damage (hit, self, self, 20);
-		hit.axhitme = FALSE;
 	}
 	else
 	{ // hit wall
 		sound (self, CHAN_WEAPON, "player/axhit2.wav", 1, ATTN_NORM);
 		SpawnGunshot (org);
 	}
+	if (hit != world)
+		hit.axhitme = FALSE;
+}
+
+static void() W_SwingAxe =
+{
+	float r;
+
+	sound (self, CHAN_WEAPON, "weapons/ax1.wav", 1, ATTN_NORM);
+	r = random ();
+	if (r < 0.45)
+		player_axe1 ();
+	else if (r < 0.9)
+		player_axec1 ();
+	else if (r < 0.95)
+		player_axeb1 ();
+	else
+		player_axed1 ();
+	self.attack_finished = time + 0.5;
 }
 
 void(vector org, vector vel, float damage) SpawnBlood =
@@ -115,6 +110,24 @@ void(vector org, vector vel, float damage) SpawnBlood =
 	}
 }
 
+void() W_SetWeaponModel =
+{
+	switch (self.weapon)
+	{
+	case IT_AXE:
+	{
+		self.weaponmodel = "progs/v_axe.mdl";
+		break;
+	}
+	default:
+	{
+		self.weaponmodel = "";
+		break;
+	}
+	}
+	self.weaponframe = 0;
+}
+
 void(float weap) W_SetWeapon =
 {
 	if (self.weapon == weap)
@@ -122,50 +135,36 @@ void(float weap) W_SetWeapon =
 
 	self.weapon = weap;
 
-	if (self.weapon == IT_AXE)
-		self.weaponmodel = "progs/v_axe.mdl";
-	else
-		self.weaponmodel = "";
+	// let animation finish
+	if (self.weaponframe == 0)
+		W_SetWeaponModel (); // get out of any weapon firing states
 
-	self.weaponframe = 0;
-
-	player_run (); // get out of any weapon firing states
+	if (self.weapon != 0)
+		self.attack_finished = max (self.attack_finished, time) + 0.7;
 }
 
 void() W_Attack =
 {
-	float r;
-
 	makevectors (self.v_angle);
 
-	if (self.weapon == IT_AXE)
+	switch (self.weapon)
 	{
-		sound (self, CHAN_WEAPON, "weapons/ax1.wav", 1, ATTN_NORM);
-		r = random ();
-		if (r < 0.45)
-			player_axe1 ();
-		else if (r < 0.9)
-			player_axec1 ();
-		else if (r < 0.95)
-			player_axeb1 ();
-		else
-			player_axed1 ();
-		self.attack_finished = time + 0.5;
+	case IT_AXE:
+	{
+		W_SwingAxe ();
+		break;
 	}
-}
-
-void() ImpulseCommands =
-{
-	self.impulse = 0;
+	default:
+	{
+		break;
+	}
+	}
 }
 
 void() W_WeaponFrame =
 {
 	if (time < self.attack_finished)
 		return;
-
-	if (self.impulse)
-		ImpulseCommands ();
 
 	// check for attack
 	if (self.button0)

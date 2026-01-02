@@ -21,11 +21,21 @@ float(entity targ, entity inflictor) CanDamage =
 {
 	vector center;
 
+	// check model center (explosion origin) to the player's view
+	if ((targ.flags & FL_CLIENT))
+	{
+		center = inflictor.origin + (inflictor.mins + inflictor.maxs) * 0.5;
+		traceline (center, targ.origin + targ.view_ofs, MOVE_NOMONSTERS, inflictor);
+		if (trace_fraction == 1)
+			return TRUE;
+		return FALSE;
+	}
+
 	// bmodels need special checking because their origin is 0,0,0
 	if (targ.movetype == MOVETYPE_PUSH)
 	{
 		center = 0.5 * (targ.absmin + targ.absmax);
-		traceline (inflictor.origin, center, TRUE, inflictor);
+		traceline (inflictor.origin, center, MOVE_NOMONSTERS, inflictor);
 		if (trace_fraction == 1)
 			return TRUE;
 		if (trace_ent == targ)
@@ -33,30 +43,31 @@ float(entity targ, entity inflictor) CanDamage =
 		return FALSE;
 	}
 
-	traceline (inflictor.origin, targ.origin, TRUE, inflictor);
+	traceline (inflictor.origin, targ.origin, MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
 		return TRUE;
-	traceline (inflictor.origin, targ.origin + '15 15 0', TRUE, inflictor);
+	traceline (inflictor.origin, targ.origin + '15 15 0', MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
 		return TRUE;
-	traceline (inflictor.origin, targ.origin + '-15 -15 0', TRUE, inflictor);
+	traceline (inflictor.origin, targ.origin + '-15 -15 0', MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
 		return TRUE;
-	traceline (inflictor.origin, targ.origin + '-15 15 0', TRUE, inflictor);
+	traceline (inflictor.origin, targ.origin + '-15 15 0', MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
 		return TRUE;
-	traceline (inflictor.origin, targ.origin + '15 -15 0', TRUE, inflictor);
+	traceline (inflictor.origin, targ.origin + '15 -15 0', MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
 		return TRUE;
 
 	return FALSE;
 }
 
-void(entity targ, entity attacker) Killed =
+void(entity targ, entity inflictor, entity attacker) Killed =
 {
-	entity oself;
+	entity oldself, oldinflictor, oldattacker;
 
-	oself = self;
+	oldself = self;
+
 	self = targ;
 
 	if (self.health > 0)
@@ -64,36 +75,89 @@ void(entity targ, entity attacker) Killed =
 	else if (self.health < -99)
 		self.health = -99;
 
-	if (self.movetype == MOVETYPE_PUSH || self.movetype == MOVETYPE_NONE)
-	{ // doors, triggers, etc
-		self.th_die ();
-		self = oself;
-		return;
-	}
-
-	if (self.flags & FL_MONSTER)
+	// doors, triggers, etc
+	if (self.movetype != MOVETYPE_PUSH && self.movetype != MOVETYPE_NONE)
 	{
-		self.enemy = attacker;
-		self.oldenemy = world;
+		if (self.flags & FL_MONSTER)
+		{
+			self.enemy = attacker;
+			self.oldenemy = world;
 
-		killed_monsters = killed_monsters + 1;
-		WriteByte (MSG_ALL, SVC_KILLEDMONSTER);
+			killed_monsters = killed_monsters + 1;
+			WriteByte (MSG_ALL, SVC_KILLEDMONSTER);
+		}
+
+		ClientObituary (self, attacker);
+
+		self.takedamage = DAMAGE_NO;
+		self.touch = SUB_Null;
+
+		if (self.target != "")
+		{
+			activator = self.enemy;
+			SUB_UseTargets ();
+		}
 	}
 
-	ClientObituary (self, attacker);
+	// used by buttons and triggers to set activator for target firing
+	oldinflictor = damage_inflictor;
+	oldattacker = damage_attacker;
 
-	self.takedamage = DAMAGE_NO;
-	self.touch = SUB_Null;
-
-	if (self.target != "")
-	{
-		activator = self.enemy;
-		SUB_UseTargets ();
-	}
+	damage_inflictor = inflictor;
+	damage_attacker = attacker;
 
 	self.th_die ();
 
-	self = oself;
+	self = oldself;
+	damage_inflictor = oldinflictor;
+	damage_attacker = oldattacker;
+}
+
+static float(entity targ, entity inflictor, entity attacker, float damage) PlayerDamage =
+{
+	entity oldself, oldinflictor, oldattacker;
+	float take, flinch;
+
+	take = ceil (damage);
+
+	// add to the damage total for clients, which will be sent as a single
+	// message at the end of the frame
+	targ.dmg_take += take;
+	targ.dmg_inflictor = inflictor;
+
+	if (targ.axhitme && TransferTag (targ, attacker))
+		flinch = FALSE;
+	else
+		flinch = TRUE;
+
+	// only a high damage attack can kill players
+	if (targ.health <= take)
+	{
+		targ.health -= take;
+		Killed (targ, inflictor, attacker);
+		return TRUE;
+	}
+
+	if (!flinch)
+		return TRUE;
+
+	oldself = self;
+	// used by buttons and triggers to set activator for target firing
+	oldinflictor = damage_inflictor;
+	oldattacker = damage_attacker;
+
+	self = targ;
+	damage_inflictor = inflictor;
+	damage_attacker = attacker;
+
+	if (self.th_pain)
+		self.th_pain (attacker, take);
+
+	self = oldself;
+	damage_inflictor = oldinflictor;
+	damage_attacker = oldattacker;
+
+	return TRUE;
 }
 
 /*
@@ -104,18 +168,89 @@ The damage is coming from inflictor, but get mad at attacker
 This should be the only function that ever reduces health.
 ==============================================================================
 */
-void(entity targ, entity inflictor, entity attacker, float damage) T_Damage =
+float(entity targ, entity inflictor, entity attacker, float damage) T_Damage =
 {
-	vector dir;
-	entity oldself;
-	float save;
-	float take;
+	vector yaw, dir;
+	entity oldself, oldinflictor, oldattacker;
+	float save, take, force;
 
 	if (!targ.takedamage)
-		return;
+		return FALSE;
 
-	// used by buttons and triggers to set activator for target firing
-	damage_attacker = attacker;
+	if (targ.radsuit_finished >= time && inflictor != world &&
+		inflictor.movetype != MOVETYPE_PUSH && inflictor.solid != SOLID_TRIGGER)
+	{
+		if ((attacker.flags & FL_CLIENT) && attacker == inflictor)
+		{
+			// use the player's attack vector for direction
+			yaw = '0 0 0';
+			yaw_y = attacker.v_angle_y;
+			makevectors (yaw);
+			dir = v_forward;
+		}
+		else if (inflictor.movetype == MOVETYPE_FLYMISSILE || inflictor.movetype == MOVETYPE_FLY)
+			dir = normalize (inflictor.velocity);
+		else
+		{
+			dir = targ.origin - (inflictor.absmin + inflictor.absmax) * 0.5;
+			dir = normalize (dir);
+		}
+
+		yaw = '0 0 0';
+		yaw_y = targ.v_angle_y;
+		makevectors (yaw);
+
+		// block attacks from the front
+		if (crossproduct (dir, v_right) >= 0)
+		{
+			sound (targ, CHAN_ITEM, "items/protect3.wav", 1, ATTN_NORM);
+			return FALSE;
+		}
+	}
+
+	if (targ.movetype == MOVETYPE_WALK && inflictor != world &&
+		inflictor.movetype != MOVETYPE_PUSH && inflictor.solid != SOLID_TRIGGER)
+	{
+		if ((attacker.flags & FL_CLIENT) && attacker == inflictor)
+		{
+			// use the player's attack vector for direction
+			makevectors (attacker.v_angle);
+			dir = v_forward;
+		}
+		else if (inflictor.movetype == MOVETYPE_FLYMISSILE || inflictor.movetype == MOVETYPE_FLY)
+			dir = normalize (inflictor.velocity);
+		else
+		{
+			dir = targ.origin - (inflictor.absmin + inflictor.absmax) * 0.5;
+			dir = normalize (dir);
+		}
+
+		if ((targ.flags & FL_CLIENT))
+		{
+			// extra force
+
+			// todo: fixed values for now; thse stun players pretty sufficiently
+			if (!targ.axhitme)
+				force = 720;
+			else if ((targ.flags & FL_ONGROUND))
+				force = 640;
+			else
+				force = 0;
+		}
+		else
+			force = damage * 8;
+
+		targ.velocity += dir * force;
+	}
+
+	if ((targ.flags & FL_GODMODE) || targ.invincible_finished >= time)
+	{
+		sound (targ, CHAN_ITEM, "items/protect3.wav", 1, ATTN_NORM);
+		return FALSE;
+	}
+
+	if ((targ.flags & FL_CLIENT))
+		return PlayerDamage (targ, inflictor, attacker, damage);
 
 	save = ceil (targ.armortype * damage);
 	if (save > targ.armorvalue)
@@ -123,57 +258,39 @@ void(entity targ, entity inflictor, entity attacker, float damage) T_Damage =
 
 	take = ceil (damage - save);
 
-	// add to the damage total for clients, which will be sent as a single
-	// message at the end of the frame
-	if (targ.flags & FL_CLIENT)
-	{
-		targ.dmg_take = targ.dmg_take + take;
-		targ.dmg_save = targ.dmg_save + save;
-		targ.dmg_inflictor = inflictor;
-	}
-
-	if ((inflictor != world) && (targ.movetype == MOVETYPE_WALK))
-	{
-		dir = targ.origin - (inflictor.absmin + inflictor.absmax) * 0.5;
-		dir = normalize (dir);
-		targ.velocity = targ.velocity + dir * damage * 8;
-	}
-
-	if (targ.flags & FL_GODMODE)
-		return;
-	if (targ.invincible_finished >= time)
-	{
-		if (targ.invincible_sound < time)
-		{
-			sound (targ, CHAN_ITEM, "items/protect3.wav", 1, ATTN_NORM);
-			targ.invincible_sound = time + 2;
-		}
-		return;
-	}
-
-	targ.armorvalue = targ.armorvalue - save;
+	targ.armorvalue -= save;
 	if (targ.armorvalue <= 0)
 	{
 		targ.armorvalue = 0;
 		targ.armortype = 0;
-		targ.items = targ.items - (targ.items & (IT_ARMOR1 | IT_ARMOR2 | IT_ARMOR3));
+		targ.items &= ~(IT_ARMOR1 | IT_ARMOR2 | IT_ARMOR3);
 	}
 
-	targ.health = targ.health - take;
+	targ.health -= take;
 
 	if (targ.health <= 0)
 	{
-		Killed (targ, attacker);
-		return;
+		Killed (targ, inflictor, attacker);
+		return TRUE;
 	}
 
 	oldself = self;
+	// used by buttons and triggers to set activator for target firing
+	oldinflictor = damage_inflictor;
+	oldattacker = damage_attacker;
+
 	self = targ;
+	damage_inflictor = inflictor;
+	damage_attacker = attacker;
 
 	if (self.th_pain)
 		self.th_pain (attacker, take);
 
 	self = oldself;
+	damage_inflictor = oldinflictor;
+	damage_attacker = oldattacker;
+
+	return TRUE;
 }
 
 void(entity inflictor, entity attacker, float damage, entity ignore) T_RadiusDamage =

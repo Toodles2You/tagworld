@@ -69,13 +69,26 @@ $frame axattc1 axattc2 axattc3 axattc4 axattc5 axattc6
 
 $frame axattd1 axattd2 axattd3 axattd4 axattd5 axattd6
 
+.float step_flag;
+.vector prev_origin;
+
+static void() CheckInvisibility =
+{
+	if (self.invisible_finished <= time)
+		return;
+
+	if (self.invisible_sound < time)
+	{
+		sound (self, CHAN_AUTO, "items/inv3.wav", 0.5, ATTN_STATIC, 0, SOUNDFLAG_FOLLOW);
+		self.invisible_sound = time + ((random () * 3) + 1);
+	}
+}
+
 void() player_stand1 = [$axstnd1, player_stand1]
 {
-	self.weaponframe = 0;
 	if (self.velocity_x || self.velocity_y)
 	{
-		self.walkframe = 0;
-		player_run ();
+		PlayerRun ();
 		return;
 	}
 
@@ -91,32 +104,96 @@ void() player_stand1 = [$axstnd1, player_stand1]
 			self.walkframe = 0;
 		self.frame = $stand1 + self.walkframe;
 	}
-	self.walkframe = self.walkframe + 1;
+
+	CheckInvisibility ();
+
+	self.walkframe++;
+}
+
+void() PlayerStand =
+{
+	self.walkframe = 0;
+	W_SetWeaponModel ();
+	player_stand1 ();
+}
+
+static void() CheckFootsteps =
+{
+	float dist, r;
+	vector vel;
+
+	vel = self.origin - self.prev_origin;
+	vel_z = 0;
+
+	dist = vlen (vel);
+
+	self.step_flag += dist;
+	self.prev_origin = self.origin;
+
+	if (!(self.flags & FL_ONGROUND))
+		return;
+	if (self.step_flag <= 95)
+		return;
+	self.step_flag = 95;
+	if (dist < 72)
+	{
+		CheckInvisibility ();
+		return;
+	}
+
+	r = random ();
+	if (!self.lefty)
+	{
+		if (r < 0.5)
+			sound (self, CHAN_BODY, "player/step1.wav", 0.5, ATTN_NORM);
+		else
+			sound (self, CHAN_BODY, "player/step2.wav", 0.5, ATTN_NORM);
+	}
+	else
+	{
+		if (r < 0.5)
+			sound (self, CHAN_BODY, "player/step3.wav", 0.5, ATTN_NORM);
+		else
+			sound (self, CHAN_BODY, "player/step4.wav", 0.5, ATTN_NORM);
+	}
+	self.lefty = !self.lefty;
 }
 
 void() player_run = [$rockrun1, player_run]
 {
-	self.weaponframe = 0;
 	if (!self.velocity_x && !self.velocity_y)
 	{
-		self.walkframe = 0;
-		player_stand1 ();
+		PlayerStand ();
 		return;
 	}
 
 	if (self.weapon == IT_AXE)
 	{
-		if (self.walkframe == 6)
+		if (self.walkframe >= 6)
 			self.walkframe = 0;
 		self.frame = $axrun1 + self.walkframe;
 	}
 	else
 	{
-		if (self.walkframe == 6)
+		if (self.walkframe >= 6)
 			self.walkframe = 0;
 		self.frame = self.frame + self.walkframe;
 	}
-	self.walkframe = self.walkframe + 1;
+
+	if (self.walkframe == 0 || self.walkframe == 3)
+		CheckFootsteps ();
+
+	self.walkframe++;
+
+	if (self.super_damage_finished > time)
+		self.nextthink = time + 0.075;
+}
+
+void() PlayerRun =
+{
+	self.walkframe = 0;
+	W_SetWeaponModel ();
+	player_run ();
 }
 
 void() muzzleflash =
@@ -135,7 +212,7 @@ void() player_shot2 = [$shotatt2, player_shot3] { self.weaponframe = 2; }
 void() player_shot3 = [$shotatt3, player_shot4] { self.weaponframe = 3; }
 void() player_shot4 = [$shotatt4, player_shot5] { self.weaponframe = 4; }
 void() player_shot5 = [$shotatt5, player_shot6] { self.weaponframe = 5; }
-void() player_shot6 = [$shotatt6, player_run] { self.weaponframe = 6; }
+void() player_shot6 = [$shotatt6, PlayerRun] { self.weaponframe = 6; }
 
 void() player_axe1 = [$axatt1, player_axe2] { self.weaponframe = 1; }
 void() player_axe2 = [$axatt2, player_axe3] { self.weaponframe = 2; }
@@ -144,7 +221,7 @@ void() player_axe3 = [$axatt3, player_axe4]
 	self.weaponframe = 3;
 	W_FireAxe ();
 }
-void() player_axe4 = [$axatt4, player_run] { self.weaponframe = 4; }
+void() player_axe4 = [$axatt4, PlayerRun] { self.weaponframe = 4; }
 
 void() player_axeb1 = [$axattb1, player_axeb2] { self.weaponframe = 5; }
 void() player_axeb2 = [$axattb2, player_axeb3] { self.weaponframe = 6; }
@@ -153,7 +230,7 @@ void() player_axeb3 = [$axattb3, player_axeb4]
 	self.weaponframe = 7;
 	W_FireAxe ();
 }
-void() player_axeb4 = [$axattb4, player_run] { self.weaponframe = 8; }
+void() player_axeb4 = [$axattb4, PlayerRun] { self.weaponframe = 8; }
 
 void() player_axec1 = [$axattc1, player_axec2] { self.weaponframe = 1; }
 void() player_axec2 = [$axattc2, player_axec3] { self.weaponframe = 2; }
@@ -162,7 +239,7 @@ void() player_axec3 = [$axattc3, player_axec4]
 	self.weaponframe = 3;
 	W_FireAxe ();
 }
-void() player_axec4 = [$axattc4, player_run] { self.weaponframe = 4; }
+void() player_axec4 = [$axattc4, PlayerRun] { self.weaponframe = 4; }
 
 void() player_axed1 = [$axattd1, player_axed2] { self.weaponframe = 5; }
 void() player_axed2 = [$axattd2, player_axed3] { self.weaponframe = 6; }
@@ -171,13 +248,13 @@ void() player_axed3 = [$axattd3, player_axed4]
 	self.weaponframe = 7;
 	W_FireAxe ();
 }
-void() player_axed4 = [$axattd4, player_run] { self.weaponframe = 8; }
+void() player_axed4 = [$axattd4, PlayerRun] { self.weaponframe = 8; }
 
 void() player_nail1 = [$nailatt1, player_nail2]
 {
 	if (!self.button0)
 	{
-		player_run ();
+		PlayerRun ();
 		return;
 	}
 	muzzleflash ();
@@ -190,7 +267,7 @@ void() player_nail2 = [$nailatt2, player_nail1]
 {
 	if (!self.button0)
 	{
-		player_run ();
+		PlayerRun ();
 		return;
 	}
 	muzzleflash ();
@@ -204,7 +281,7 @@ void() player_light1 = [$light1, player_light2]
 {
 	if (!self.button0)
 	{
-		player_run ();
+		PlayerRun ();
 		return;
 	}
 	muzzleflash ();
@@ -217,7 +294,7 @@ void() player_light2 = [$light2, player_light1]
 {
 	if (!self.button0)
 	{
-		player_run ();
+		PlayerRun ();
 		return;
 	}
 	muzzleflash ();
@@ -236,15 +313,17 @@ void() player_rocket2 = [$rockatt2, player_rocket3] { self.weaponframe = 2; }
 void() player_rocket3 = [$rockatt3, player_rocket4] { self.weaponframe = 3; }
 void() player_rocket4 = [$rockatt4, player_rocket5] { self.weaponframe = 4; }
 void() player_rocket5 = [$rockatt5, player_rocket6] { self.weaponframe = 5; }
-void() player_rocket6 = [$rockatt6, player_run] { self.weaponframe = 6; }
+void() player_rocket6 = [$rockatt6, PlayerRun] { self.weaponframe = 6; }
 
 void() PainSound =
 {
+#if 0
 	float rs;
+#endif
 
-	if (damage_attacker.classname == "teledeath")
+	if (self.axhitme)
 	{
-		sound (self, CHAN_VOICE, "player/teledth1.wav", 1, ATTN_NORM);
+		sound (self, CHAN_AUTO, "player/axhit1.wav", 1, ATTN_NORM);
 		return;
 	}
 
@@ -252,49 +331,46 @@ void() PainSound =
 		return;
 	self.pain_finished = time + 0.5;
 
-	if (self.axhitme)
-	{
-		sound (self, CHAN_VOICE, "player/axhit1.wav", 1, ATTN_NORM);
-		return;
-	}
-
+#if 0
 	if (self.invisible_finished > time)
 		return;
 
 	rs = rint ((random () * 5) + 1);
 
 	if (rs == 1)
-		sound (self, CHAN_VOICE, "player/pain1.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/pain1.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else if (rs == 2)
-		sound (self, CHAN_VOICE, "player/pain2.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/pain2.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else if (rs == 3)
-		sound (self, CHAN_VOICE, "player/pain3.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/pain3.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else if (rs == 4)
-		sound (self, CHAN_VOICE, "player/pain4.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/pain4.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else if (rs == 5)
-		sound (self, CHAN_VOICE, "player/pain5.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/pain5.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else
-		sound (self, CHAN_VOICE, "player/pain6.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/pain6.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
+#endif
 }
 
-void() player_pain1 = [$pain1, player_pain2] { self.weaponframe = 0; }
+void() player_pain1 = [$pain1, player_pain2] {}
 void() player_pain2 = [$pain2, player_pain3] {}
 void() player_pain3 = [$pain3, player_pain4] {}
 void() player_pain4 = [$pain4, player_pain5] {}
 void() player_pain5 = [$pain5, player_pain6] {}
-void() player_pain6 = [$pain6, player_run] {}
+void() player_pain6 = [$pain6, PlayerRun] {}
 
-void() player_axpain1 = [$axpain1, player_axpain2] { self.weaponframe = 0; }
+void() player_axpain1 = [$axpain1, player_axpain2] {}
 void() player_axpain2 = [$axpain2, player_axpain3] {}
 void() player_axpain3 = [$axpain3, player_axpain4] {}
 void() player_axpain4 = [$axpain4, player_axpain5] {}
 void() player_axpain5 = [$axpain5, player_axpain6] {}
-void() player_axpain6 = [$axpain6, player_run] {}
+void() player_axpain6 = [$axpain6, PlayerRun] {}
 
 void(entity attacker, float damage) player_pain =
 {
 	PainSound ();
 
+#if 0
 	if (self.invisible_finished > time)
 		return;
 
@@ -305,8 +381,10 @@ void(entity attacker, float damage) player_pain =
 		player_axpain1 ();
 	else
 		player_pain1 ();
+#endif
 }
 
+#if 0
 void() DeathSound =
 {
 	float rs;
@@ -314,16 +392,17 @@ void() DeathSound =
 	rs = rint ((random () * 4) + 1);
 
 	if (rs == 1)
-		sound (self, CHAN_VOICE, "player/death1.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/death1.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else if (rs == 2)
-		sound (self, CHAN_VOICE, "player/death2.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/death2.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else if (rs == 3)
-		sound (self, CHAN_VOICE, "player/death3.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/death3.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else if (rs == 4)
-		sound (self, CHAN_VOICE, "player/death4.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/death4.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 	else
-		sound (self, CHAN_VOICE, "player/death5.wav", 1, ATTN_NORM);
+		sound (self, CHAN_VOICE, "player/death5.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
 }
+#endif
 
 void() PlayerDead =
 {
@@ -357,6 +436,8 @@ void(string gibname, float dm) ThrowGib =
 	gib = spawn ();
 	gib.origin = self.origin;
 	setmodel (gib, gibname);
+	gib.frame = 0;
+	gib.skin = 0;
 	setsize (gib, '0 0 0', '0 0 0');
 	gib.velocity = VelocityForDamage (dm);
 	gib.movetype = MOVETYPE_BOUNCE;
@@ -367,23 +448,35 @@ void(string gibname, float dm) ThrowGib =
 	gib.think = SUB_Remove;
 	gib.ltime = time;
 	gib.nextthink = time + 10 + random () * 10;
-	gib.frame = 0;
 	gib.flags = 0;
 }
 
 void(string gibname, float dm) ThrowHead =
 {
+#if 1
 	setmodel (self, gibname);
+#else
+	self.modelindex = 0;
+	self.model = "";
+#endif
 	self.frame = 0;
+	self.skin = 0;
 	self.nextthink = -1;
+	self.think = SUB_Null;
 	self.movetype = MOVETYPE_BOUNCE;
 	self.takedamage = DAMAGE_NO;
 	self.solid = SOLID_NOT;
+#if 1
 	self.view_ofs = '0 0 8';
 	setsize (self, '-16 -16 0', '16 16 56');
+#else
+	self.view_ofs = '0 0 -16';
+#endif
 	self.velocity = VelocityForDamage (dm);
-	self.origin_z = self.origin_z - 24;
-	self.flags = self.flags - (self.flags & FL_ONGROUND);
+#if 1
+	self.origin_z -= 24;
+#endif
+	self.flags &= ~FL_ONGROUND;
 	self.avelocity = crandom () * '0 600 0';
 }
 
@@ -394,15 +487,11 @@ void() GibPlayer =
 	ThrowGib ("progs/gib2.mdl", self.health);
 	ThrowGib ("progs/gib3.mdl", self.health);
 
-	self.deadflag = DEAD_DEAD;
+	PlayerDead ();
 
-	if (damage_attacker.classname == "teledeath")
-	{
-		sound (self, CHAN_VOICE, "player/teledth1.wav", 1, ATTN_NORM);
-		return;
-	}
-
-	if (damage_attacker.classname == "teledeath2")
+	if (damage_attacker.classname == "teledeath" ||
+		damage_attacker.classname == "teledeath2" ||
+		damage_attacker.classname == "teledeath3")
 	{
 		sound (self, CHAN_VOICE, "player/teledth1.wav", 1, ATTN_NORM);
 		return;
@@ -416,29 +505,34 @@ void() GibPlayer =
 
 void() PlayerDie =
 {
+#if 0
 	float i;
+#endif
 
-	UntagPlayer ();
-	QueueTagCheck ();
+	self.modelindex = modelindex_player;
+	self.alpha = 0;
 
-	self.items = self.items - (self.items & IT_INVISIBILITY);
+	DropBackpack ();
+
+	self.items &= IT_AXE;
 	self.invisible_finished = 0;
 	self.invincible_finished = 0;
 	self.super_damage_finished = 0;
 	self.radsuit_finished = 0;
-	self.modelindex = modelindex_player;
-
-	DropBackpack ();
 
 	self.weaponmodel = "";
+	self.weaponframe = 0;
 	self.view_ofs = '0 0 -8';
 	self.deadflag = DEAD_DYING;
 	self.solid = SOLID_NOT;
-	self.flags = self.flags - (self.flags & FL_ONGROUND);
+	self.flags &= ~FL_ONGROUND;
 	self.movetype = MOVETYPE_TOSS;
 	if (self.velocity_z < 10)
 		self.velocity_z = self.velocity_z + random () * 300;
 
+	self.pain_finished = time + 5;
+
+#if 0
 	if (self.health < -40)
 	{
 		GibPlayer ();
@@ -468,6 +562,9 @@ void() PlayerDie =
 		player_died1 ();
 	else
 		player_diee1 ();
+#else
+	GibPlayer ();
+#endif
 }
 
 void() player_diea1 = [$deatha1, player_diea2] {}
