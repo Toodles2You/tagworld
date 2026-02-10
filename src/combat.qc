@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,8 +15,13 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
+
+entity damage_inflictor, damage_attacker;
+
+.void(entity attacker, float damage) th_pain;
+.void() th_die;
 
 float(entity targ, entity inflictor) CanDamage =
 {
@@ -27,8 +33,8 @@ float(entity targ, entity inflictor) CanDamage =
 		center = inflictor.origin + (inflictor.mins + inflictor.maxs) * 0.5;
 		traceline (center, targ.origin + targ.view_ofs, MOVE_NOMONSTERS, inflictor);
 		if (trace_fraction == 1)
-			return TRUE;
-		return FALSE;
+			return true;
+		return false;
 	}
 
 	// bmodels need special checking because their origin is 0,0,0
@@ -37,29 +43,29 @@ float(entity targ, entity inflictor) CanDamage =
 		center = 0.5 * (targ.absmin + targ.absmax);
 		traceline (inflictor.origin, center, MOVE_NOMONSTERS, inflictor);
 		if (trace_fraction == 1)
-			return TRUE;
+			return true;
 		if (trace_ent == targ)
-			return TRUE;
-		return FALSE;
+			return true;
+		return false;
 	}
 
 	traceline (inflictor.origin, targ.origin, MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
-		return TRUE;
+		return true;
 	traceline (inflictor.origin, targ.origin + '15 15 0', MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
-		return TRUE;
+		return true;
 	traceline (inflictor.origin, targ.origin + '-15 -15 0', MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
-		return TRUE;
+		return true;
 	traceline (inflictor.origin, targ.origin + '-15 15 0', MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
-		return TRUE;
+		return true;
 	traceline (inflictor.origin, targ.origin + '15 -15 0', MOVE_NOMONSTERS, inflictor);
 	if (trace_fraction == 1)
-		return TRUE;
+		return true;
 
-	return FALSE;
+	return false;
 }
 
 void(entity targ, entity inflictor, entity attacker) Killed =
@@ -80,17 +86,29 @@ void(entity targ, entity inflictor, entity attacker) Killed =
 	{
 		if (self.flags & FL_MONSTER)
 		{
+#if 0
 			self.enemy = attacker;
 			self.oldenemy = world;
+#endif
 
-			killed_monsters = killed_monsters + 1;
-			WriteByte (MSG_ALL, SVC_KILLEDMONSTER);
+			killed_monsters++;
+			WriteByte (MSG_MULTICAST, SVC_KILLEDMONSTER);
+			multicast ('0 0 0', MULTICAST_ALL);
+
+			if (killed_monsters > total_monsters)
+			{
+				total_monsters = killed_monsters;
+				WriteByte (MSG_MULTICAST, SVC_UPDATESTATLONG);
+				WriteByte (MSG_MULTICAST, STAT_TOTALMONSTERS);
+				WriteLong (MSG_MULTICAST, total_monsters);
+				multicast ('0 0 0', MULTICAST_ALL);
+			}
 		}
 
-		ClientObituary (self, attacker);
+		ClientObituary (self, inflictor, attacker);
 
 		self.takedamage = DAMAGE_NO;
-		self.touch = SUB_Null;
+		self.touch = nullptr;
 
 		if (self.target != "")
 		{
@@ -126,20 +144,20 @@ static float(entity targ, entity inflictor, entity attacker, float damage) Playe
 	targ.dmg_inflictor = inflictor;
 
 	if (targ.axhitme && TransferTag (targ, attacker))
-		flinch = FALSE;
+		flinch = false;
 	else
-		flinch = TRUE;
+		flinch = true;
 
 	// only a high damage attack can kill players
 	if (targ.health <= take)
 	{
 		targ.health -= take;
 		Killed (targ, inflictor, attacker);
-		return TRUE;
+		return true;
 	}
 
 	if (!flinch)
-		return TRUE;
+		return true;
 
 	oldself = self;
 	// used by buttons and triggers to set activator for target firing
@@ -157,7 +175,7 @@ static float(entity targ, entity inflictor, entity attacker, float damage) Playe
 	damage_inflictor = oldinflictor;
 	damage_attacker = oldattacker;
 
-	return TRUE;
+	return true;
 }
 
 /*
@@ -175,9 +193,9 @@ float(entity targ, entity inflictor, entity attacker, float damage) T_Damage =
 	float save, take, force;
 
 	if (!targ.takedamage)
-		return FALSE;
+		return false;
 
-	if (targ.radsuit_finished >= time && inflictor != world &&
+	if (CanProcPowerup (targ, IT_SUIT) && inflictor != world &&
 		inflictor.movetype != MOVETYPE_PUSH && inflictor.solid != SOLID_TRIGGER)
 	{
 		if ((attacker.flags & FL_CLIENT) && attacker == inflictor)
@@ -201,10 +219,15 @@ float(entity targ, entity inflictor, entity attacker, float damage) T_Damage =
 		makevectors (yaw);
 
 		// block attacks from the front
-		if (crossproduct (dir, v_right) >= 0)
+		if (crossproduct2 (dir, v_right) >= 0)
 		{
+			if ((targ.flags & FL_CLIENT))
+			{
+				targ.dmg_save += ceil (damage * 0.2);
+				targ.dmg_inflictor = inflictor;
+			}
 			sound (targ, CHAN_ITEM, "items/protect3.wav", 1, ATTN_NORM);
-			return FALSE;
+			return false;
 		}
 	}
 
@@ -243,10 +266,15 @@ float(entity targ, entity inflictor, entity attacker, float damage) T_Damage =
 		targ.velocity += dir * force;
 	}
 
-	if ((targ.flags & FL_GODMODE) || targ.invincible_finished >= time)
+	if ((targ.flags & FL_GODMODE) || CanProcPowerup (targ, IT_INVULNERABILITY))
 	{
+		if ((targ.flags & FL_CLIENT))
+		{
+			targ.dmg_save += ceil (damage);
+			targ.dmg_inflictor = inflictor;
+		}
 		sound (targ, CHAN_ITEM, "items/protect3.wav", 1, ATTN_NORM);
-		return FALSE;
+		return false;
 	}
 
 	if ((targ.flags & FL_CLIENT))
@@ -271,7 +299,7 @@ float(entity targ, entity inflictor, entity attacker, float damage) T_Damage =
 	if (targ.health <= 0)
 	{
 		Killed (targ, inflictor, attacker);
-		return TRUE;
+		return true;
 	}
 
 	oldself = self;
@@ -290,10 +318,10 @@ float(entity targ, entity inflictor, entity attacker, float damage) T_Damage =
 	damage_inflictor = oldinflictor;
 	damage_attacker = oldattacker;
 
-	return TRUE;
+	return true;
 }
 
-void(entity inflictor, entity attacker, float damage, entity ignore) T_RadiusDamage =
+void(entity inflictor, entity attacker, float damage, entity ignore, float rj) T_RadiusDamage =
 {
 	float points;
 	entity head;
@@ -320,7 +348,7 @@ void(entity inflictor, entity attacker, float damage, entity ignore) T_RadiusDam
 							points = 0;
 						points = damage - points;
 						if (head == attacker)
-							points = points * 0.5;
+							points *= rj;
 						if (points > 0)
 						{
 							if (CanDamage (head, inflictor))

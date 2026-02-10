@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,7 +15,7 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 // Added Aug11'97 by Zoid <zoid@idsoftware.com>
@@ -56,9 +57,11 @@ SpectatorImpulseCommand
 Called by SpectatorThink if the spectator entered an impulse
 ==============================================================================
 */
-static void() SpectatorImpulseCommand =
+static void(float i) SpectatorImpulseCommand =
 {
-	if (self.impulse == 1)
+	switch (i)
+	{
+	case 1:
 	{
 		// teleport the spectator to the next spawn point note that if the
 		// spectator is tracking, this doesn't do much
@@ -70,11 +73,11 @@ static void() SpectatorImpulseCommand =
 		{
 			setorigin (self, self.goalentity.origin);
 			self.angles = self.goalentity.angles;
-			self.fixangle = TRUE; // turn this way immediately
+			self.fixangle = true; // turn this way immediately
 		}
+		break;
 	}
-
-	self.impulse = 0;
+	}
 }
 
 /*
@@ -86,6 +89,12 @@ Called every frame after physics are run
 */
 void() SpectatorThink =
 {
-	if (self.impulse)
-		SpectatorImpulseCommand ();
+	float i;
+
+	if (self.impulse != 0)
+	{
+		i = self.impulse;
+		self.impulse = 0;
+		SpectatorImpulseCommand (i);
+	}
 }

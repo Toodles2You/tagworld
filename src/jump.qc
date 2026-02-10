@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,29 +15,23 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 .vector jump_velocity;
 
-#if 0
-#define JUMP_SOUND "weapons/sgun1.wav"
-#endif
+#define JUMP_SOUND "weapons/grenade.wav"
 
-float JUMP_AUTOMATIC = 1;
-
-static void(entity ent, vector org, float h) SpawnJumpEffect =
+static void(entity ent, vector org) SpawnJumpEffect =
 {
-	vector dir;
+	vector ofs;
 
-	if (extensions & 2)
+	if ((extensions & EXT_PARTICLE))
 	{
-		dir = '0 0 0';
-		dir_z = h;
-		particle (org + '-8 -8 0', dir, 15, 80);
-		particle (org + '-8 8 0', dir, 15, 80);
-		particle (org + '8 8 0', dir, 15, 80);
-		particle (org + '8 -8 0', dir, 15, 80);
+		ofs = '0 0 0';
+		for (ofs_y = -16; ofs_y <= 16; ofs_y += 16)
+			for (ofs_x = -16; ofs_x <= 16; ofs_x += 16)
+				particle (org + ofs, '0 0 100', 0, 120);
 	}
 	else
 	{
@@ -48,54 +43,71 @@ static void(entity ent, vector org, float h) SpawnJumpEffect =
 		multicast (org, MULTICAST_PHS);
 	}
 
-#if 0
-	sound (ent, CHAN_BODY, JUMP_SOUND, 1, ATTN_NORM);
-#endif
+	sound (ent, CHAN_AUTO, JUMP_SOUND, 1, ATTN_NORM);
 }
 
 static void() UseJumpPad =
 {
-	vector org;
+	vector org, vel;
 	float grav, spd;
+	entity spot;
 
-	if (self.solid == SOLID_TRIGGER || (self.spawnflags & JUMP_AUTOMATIC))
-		other.fly_sound = time + 0.2;
-	else
-		other.fly_sound = time;
-
-	other.jump_velocity = other.velocity;
-
-	if (self.speed != 0)
+	if (self.target != "")
 	{
-		other.jump_velocity = self.speed * self.movedir;
-		if (self.solid == SOLID_TRIGGER && self.height == 0)
-			// emulate push trigger speed quirk
-			other.jump_velocity *= 10;
+		org = other.origin;
+		org_z += other.mins_z;
+
+		spot = SUB_FindRandomTarget (self.target);
+		if (spot == world)
+			return;
+
+		spd = self.speed;
+		vel = '0 0 0';
+
+		SUB_CheckToss (org, spot.origin - '0 0 3', spd, other, vel);
+
+		other.fly_sound = time + 0.7;
+		other.jump_velocity = vel;
 	}
-
-	spd = self.speed;
-
-	if (self.height != 0)
+	else
 	{
-		grav = cvar ("sv_gravity");
+		other.fly_sound = time;
+		other.jump_velocity = other.velocity;
 
-		if (other.gravity != 0)
-			grav *= other.gravity;
-
-		if (grav > 0)
+		if (self.speed != 0)
 		{
-			spd = grav * sqrt (2 * self.height / grav);
+			other.fly_sound = time + 0.7;
+			other.jump_velocity = self.speed * self.movedir;
 
-			if (self.speed != 0)
-				other.jump_velocity_z = spd;
-			else
-				other.jump_velocity_z = max (other.jump_velocity_z + spd, spd);
+			if (self.solid == SOLID_TRIGGER && self.height == 0)
+				// emulate push trigger speed quirk
+				other.jump_velocity *= 10;
+		}
+
+		spd = self.speed;
+
+		if (self.height != 0)
+		{
+			grav = cvar ("sv_gravity");
+
+			if (other.gravity != 0)
+				grav *= other.gravity;
+
+			if (grav != 0)
+			{
+				spd = grav * sqrt (2 * self.height / grav);
+
+				if (self.speed != 0)
+					other.jump_velocity_z = spd;
+				else
+					other.jump_velocity_z = max (other.jump_velocity_z + spd, spd);
+			}
 		}
 	}
 
-	org = (self.absmin + self.absmax) * 0.5;
-	org_z = other.origin_z + other.mins_z;
-	SpawnJumpEffect (other, org, spd);
+	SpawnJumpEffect (other, self.pos1);
+	if (self.enemy)
+		self.enemy.nextthink = max (self.enemy.nextthink, time + 1);
 }
 
 void() trigger_jump_touch =
@@ -104,55 +116,29 @@ void() trigger_jump_touch =
 		return;
 	if (other.health <= 0)
 		return;
-	if (other.fly_sound > time)
-		return;
 	UseJumpPad ();
 }
 
 float(entity jump) CheckJumpPad =
 {
 	entity oldself, oldother;
-	vector org;
 
 	if (!(self.flags & FL_ONGROUND))
-		return FALSE;
+		return false;
 	if (jump == world)
-		return FALSE;
+		return false;
 	if (jump.classname != "jump")
-		return FALSE;
+		return false;
 
-	if (self.button2)
-	{
-		if (!(jump.spawnflags & JUMP_AUTOMATIC) && !(self.flags & FL_JUMPRELEASED))
-			return FALSE;
-	}
-	else
-	{
-		if (!(jump.spawnflags & JUMP_AUTOMATIC))
-			return FALSE;
-
-		// ensure the player is mostly on the jump pad
-#if 1
-		org = (jump.absmin + jump.absmax) * 0.5;
-		if (self.origin_x + self.maxs_x < org_x)
-			return FALSE;
-		if (self.origin_y + self.maxs_y < org_y)
-			return FALSE;
-		if (self.origin_x + self.mins_x > org_x)
-			return FALSE;
-		if (self.origin_y + self.mins_y > org_y)
-			return FALSE;
-#else
-		if (self.origin_x < jump.origin_x + jump.mins_x)
-			return FALSE;
-		if (self.origin_y < jump.origin_y + jump.mins_y)
-			return FALSE;
-		if (self.origin_x > jump.origin_x + jump.maxs_x)
-			return FALSE;
-		if (self.origin_y > jump.origin_y + jump.maxs_y)
-			return FALSE;
-#endif
-	}
+	// ensure the player is mostly on the jump pad
+	if (self.origin_x < jump.origin_x + jump.mins_x)
+		return false;
+	if (self.origin_y < jump.origin_y + jump.mins_y)
+		return false;
+	if (self.origin_x > jump.origin_x + jump.maxs_x)
+		return false;
+	if (self.origin_y > jump.origin_y + jump.maxs_y)
+		return false;
 
 	oldself = self;
 	oldother = other;
@@ -165,25 +151,24 @@ float(entity jump) CheckJumpPad =
 	self = oldself;
 	other = oldother;
 
-	return TRUE;
+	return true;
 }
 
-float() ApplyJumpVelocity =
+void() ApplyJumpVelocity =
 {
+	// maintain horizontal velocity to prevent clumsy players from killing it
+	if (self.fly_sound > time)
+		self.maxspeed = 0;
+
 	if (self.jump_velocity == '0 0 0')
-		return FALSE;
+		return;
 
 	if (self.jump_velocity_x != 0 || self.jump_velocity_y != 0)
 	{
 		self.velocity_x = self.jump_velocity_x;
 		self.velocity_y = self.jump_velocity_y;
-
-		// maintain horizontal velocity to prevent clumsy players from killing it
-		if (self.fly_sound <= time)
-		{
-			self.jump_velocity_x = 0;
-			self.jump_velocity_y = 0;
-		}
+		self.jump_velocity_x = 0;
+		self.jump_velocity_y = 0;
 	}
 
 	if (self.jump_velocity_z != 0)
@@ -192,20 +177,70 @@ float() ApplyJumpVelocity =
 		self.jump_velocity_z = 0;
 	}
 
-	if ((self.flags & FL_ONGROUND))
-		self.flags &= ~FL_JUMPRELEASED;
-
 	self.flags &= ~FL_ONGROUND;
-
-	return TRUE;
+	self.prev_origin = self.origin;
+	self.jump_flag = 0;
+	self.step_flag = 0;
 }
 
-#if 0
+void() jump_think =
+{
+	vector org;
+
+	if (!checkclient ())
+	{
+		self.nextthink = time + 1;
+		return;
+	}
+
+	self.nextthink = time + 0.2;
+
+	org = self.origin;
+	org_x += 16 * crandom ();
+	org_y += 16 * crandom ();
+	particle (org, '0 0 5', 0, 12);
+}
+
+static void(entity jump) SpawnEvilJumpPadParticleSpawner =
+{
+	entity oldself;
+
+	jump.pos1 = jump.origin + (jump.mins + jump.maxs) * 0.5;
+	if (jump.solid != SOLID_TRIGGER)
+		jump.pos1_z = jump.origin_z + jump.maxs_z + 8;
+
+	if (!(extensions & EXT_PARTICLE))
+		return;
+
+	oldself = self;
+
+	self = spawn ();
+
+	if (self)
+	{
+		self.owner = jump;
+		setorigin (self, jump.pos1);
+
+		SpawnAmbient ("ambience/fanblow.wav", 0.5);
+
+		self.think = jump_think;
+		self.nextthink = time + 1;
+	}
+
+	jump.enemy = self;
+
+	self = oldself;
+}
 
 static void(float touchable) InitJumpPad =
 {
-	if (self.height <= 0 && self.speed <= 0)
-		objerror ("bruh");
+	if (self.speed <= 0)
+	{
+		if (self.target != "")
+			objerror ("no speed");
+		else if (self.height <= 0)
+			objerror ("bruh");
+	}
 
 	precache_sound (JUMP_SOUND);
 
@@ -220,17 +255,21 @@ static void(float touchable) InitJumpPad =
 
 void() trigger_jump =
 {
-	InitJumpPad (TRUE);
+	InitJumpPad (true);
 	InitTrigger ();
+
+	if (!(self.spawnflags & SILENT))
+		SpawnEvilJumpPadParticleSpawner (self);
 }
 
 void() func_jump =
 {
-	InitJumpPad (FALSE);
+	InitJumpPad (false);
 	SetMovedir ();
 	self.movetype = MOVETYPE_PUSH;
 	self.solid = SOLID_BSP;
 	setmodel (self, self.model);
-}
 
-#endif
+	if (!(self.spawnflags & SILENT))
+		SpawnEvilJumpPadParticleSpawner (self);
+}

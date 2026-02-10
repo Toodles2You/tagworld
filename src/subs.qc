@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,16 +15,31 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
+
+entity activator;
+
+.string killtarget;
+.float delay;
+
+.float dmg;
+
+.void() think1;
+.vector finaldest, finalangle;
+
+.float lip;
+.float state;
+.vector pos1, pos2;
+.float height;
 
 // chicanery required for inconsistent behavior of random between engines
 float(float mn, float mx) randomi =
 {
 	float x;
-	x = random (mn, mx + 1);
+	x = mn + random () * (mx - mn + 0.03125);
 	x = min (x, mx);
-	x = floor (x);
+	x = rint (x);
 	return x;
 }
 
@@ -32,9 +48,51 @@ float(string name) cvari =
 	return floor (cvar (name));
 }
 
-void() SUB_Null = {}
+entity(string cls) SUB_FindRandomEntity =
+{
+	float count;
+	entity spot;
 
-void(entity attacker, float damage) SUB_null_pain = {}
+	count = 0;
+
+	for (spot = find (world, classname, cls); spot != world; spot = find (spot, classname, cls))
+		count++;
+
+	count = randomi (0, count - 1);
+
+	for (spot = find (world, classname, cls); spot != world; spot = find (spot, classname, cls))
+	{
+		if (count == 0)
+			return spot;
+		count--;
+	}
+
+	return world;
+}
+
+entity(string t) SUB_FindRandomTarget =
+{
+	float count;
+	entity spot;
+
+	count = 0;
+
+	for (spot = find (world, targetname, t); spot != world; spot = find (spot, targetname, t))
+		count++;
+
+	count = randomi (0, count - 1);
+
+	for (spot = find (world, targetname, t); spot != world; spot = find (spot, targetname, t))
+	{
+		if (count == 0)
+			return spot;
+		count--;
+	}
+
+	return world;
+}
+
+void() SUB_Nop = {}
 
 void() SUB_Remove = { remove (self); }
 
@@ -224,6 +282,7 @@ match (string)self.target and call their .use function
 void() SUB_UseTargets =
 {
 	entity t, stemp, otemp, act;
+	string n;
 
 	// check for a delay
 	if (self.delay)
@@ -241,11 +300,13 @@ void() SUB_UseTargets =
 	}
 
 	// print the message
-	if (activator.classname == "player" && self.message != "")
+	if ((activator.flags & FL_CLIENT) && self.message != "")
 	{
-		centerprint (activator, self.message);
-		if (self.noise == "")
-			sound (activator, CHAN_VOICE, "misc/talk.wav", 1, ATTN_NORM);
+		if (self.noise != "")
+			n = self.noise;
+		else
+			n = "misc/talk.wav";
+		ClientCenterPrint (activator, self.message, n);
 	}
 
 	// kill the killtagets
@@ -275,11 +336,8 @@ void() SUB_UseTargets =
 			otemp = other;
 			self = t;
 			other = stemp;
-			if (self.use != SUB_Null)
-			{
-				if (self.use)
-					self.use ();
-			}
+			if (self.use)
+				self.use ();
 			self = stemp;
 			other = otemp;
 			activator = act;
@@ -287,20 +345,131 @@ void() SUB_UseTargets =
 	}
 }
 
+void(float normal) SUB_AttackFinished =
+{
+#if 0
+	if ((self.flags & FL_MONSTER))
+	{
+		self.cnt = 0; // refire count for nightmare
+		if (skill != 3)
+			self.attack_finished = time + normal;
+		return;
+	}
+#endif
+	if ((self.flags & FL_CLIENT))
+	{
+		if ((self.items & IT_QUAD))
+			normal *= 0.75;
+		self.attack_finished = max (self.attack_finished, time + normal);
+		return;
+	}
+	self.attack_finished = time + normal;
+}
+
 float(entity targ) SUB_ShouldBleed =
 {
 	if (targ.takedamage)
-		return TRUE;
+		return true;
 	if (targ.flags & (FL_CLIENT | FL_MONSTER))
-		return TRUE;
-	return FALSE;
+		return true;
+	return false;
 }
 
 float(entity targ) SUB_IsAlive =
 {
 	if (targ.health <= 0)
-		return FALSE;
+		return false;
 	if (!targ.solid)
-		return FALSE;
-	return TRUE;
+		return false;
+	return true;
+}
+
+float(vector v1, vector v2, float spd, entity forent, __inout vector vel) SUB_CheckToss =
+{
+	float grav, t;
+	vector delta, apex;
+
+	grav = cvar ("sv_gravity");
+
+	if (forent.gravity != 0)
+		grav *= forent.gravity;
+
+	delta = v2 - v1;
+
+	if (delta == '0 0 0')
+		return false;
+
+	if (forent.movetype == MOVETYPE_FLYMISSILE || forent.movetype == MOVETYPE_FLY || grav == 0)
+	{
+		vel = normalize (delta) * spd;
+
+		traceline (v1, v2, MOVE_NOMONSTERS, forent);
+		if (trace_fraction != 1)
+			return false;
+	}
+	else
+	{
+		t = vlen (delta) / spd;
+		vel = delta * (1 / t);
+
+		t *= 0.5;
+
+		vel_z += grav * t;
+
+		apex = v1 + delta * 0.5;
+		apex_z += grav * t * t * 0.5;
+
+		traceline (v1, apex, MOVE_NOMONSTERS, forent);
+		if (trace_fraction != 1)
+			return false;
+
+		traceline (v2, apex, MOVE_NOMONSTERS, forent);
+		if (trace_fraction != 1)
+			return false;
+	}
+
+	return true;
+}
+
+float(vector org, vector normal, float radius, entity forent) SUB_IsValidSurface =
+{
+	vector a, o;
+	float r, u;
+
+	a = vectoangles (normal);
+	a_x = -a_x;
+	makevectors (a);
+
+	traceline (org + normal, org - normal, MOVE_NORMAL, forent);
+	if (trace_fraction == 1 || trace_ent.solid != SOLID_BSP || pointcontents (trace_endpos) == CONTENT_SKY)
+		return false;
+
+	for (r = -1; r <= 1; r += 2)
+		for (u = -1; u <= 1; u += 2)
+		{
+			o = org + v_right * (radius * r) + v_up * (radius * u);
+
+			traceline (o + normal * 2, o - normal * 2, MOVE_NORMAL, forent);
+			if (trace_fraction == 1 || trace_ent.solid != SOLID_BSP || pointcontents (trace_endpos) == CONTENT_SKY)
+				return false;
+		}
+
+	return true;
+}
+
+float(vector o, entity e) SUB_TouchingEntity =
+{
+	if (e.origin_x + e.mins_x > o_x)
+		return false;
+	if (e.origin_y + e.mins_y > o_y)
+		return false;
+	if (e.origin_z + e.mins_z > o_z)
+		return false;
+	if (e.origin_x + e.maxs_x < o_x)
+		return false;
+	if (e.origin_y + e.maxs_y < o_y)
+		return false;
+	if (e.origin_z + e.maxs_z < o_z)
+		return false;
+	return true;
 }

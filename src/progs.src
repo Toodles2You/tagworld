@@ -6,24 +6,33 @@
 #pragma flag enable vectorlogic
 #pragma flag enable lo
 #pragma flag enable subscope
+#pragma target fte
 
 defs.qc
 constant.qc
 subs.qc
+trace.qc
 combat.qc
 items.qc
+axe.qc
+rockets.qc
+light.qc
 weapons.qc
 impulse.qc
 world.qc
+artifact.qc
 client.qc
 spectate.qc
+gibs.qc
 player.qc
 doors.qc
 buttons.qc
 triggers.qc
 plats.qc
+bob.qc
 misc.qc
 traps.qc
 server.qc
 tag.qc
 jump.qc
+fx.qc

@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,11 +15,19 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 float SECRET_SUPER = 2;
 float SECRET_FOUND = 2048;
+
+float super_secrets;
+
+.string map;
+
+.float secrets, secretflags;
+
+.float count;
 
 void() trigger_reactivate =
 {
@@ -42,6 +51,7 @@ void() multi_wait =
 static void(entity client) DiscoverSuperSecret =
 {
 	float i, client_secrets;
+	string m, n;
 
 	// inform the player of the existence of found super secrets
 	client_secrets = total_secrets;
@@ -57,26 +67,23 @@ static void(entity client) DiscoverSuperSecret =
 	dprint (" super secrets\n");
 #endif
 
+	WriteByte (MSG_MULTICAST, SVC_UPDATESTATLONG);
+	WriteByte (MSG_MULTICAST, STAT_TOTALSECRETS);
+	WriteLong (MSG_MULTICAST, client_secrets);
 	msg_entity = client;
-	WriteByte (MSG_ONE, SVC_UPDATESTAT);
-	WriteByte (MSG_ONE, STAT_TOTALSECRETS);
-	WriteByte (MSG_ONE, client_secrets);
+	multicast ('0 0 0', MULTICAST_ONE_R);
 
-	if (self.message != "")
-	{
-		if (self.message == "You found a secret area!")
-			centerprint (client, "IT'S A SECRET\nTO EVERYBODY!");
-		else
-			centerprint (client, self.message);
-	}
+	if (self.message == "You found a secret area!")
+		m = "IT'S A SECRET\nTO EVERYBODY!";
+	else
+		m = self.message;
 
-	if (self.noise != "")
-	{
-		if (self.noise == "misc/secret.wav")
-			sound (client, CHAN_VOICE, "misc/secret3.wav", 1, ATTN_NORM);
-		else
-			sound (client, CHAN_VOICE, self.noise, 1, ATTN_NORM);
-	}
+	if (self.noise == "misc/secret.wav")
+		n = "misc/secret3.wav";
+	else
+		n = self.noise;
+
+	ClientCenterPrint (client, m, n);
 }
 
 static void(entity client) DiscoverSecret =
@@ -87,10 +94,11 @@ static void(entity client) DiscoverSecret =
 	// update player secret stat
 	client.secrets++;
 
+	WriteByte (MSG_MULTICAST, SVC_UPDATESTATLONG);
+	WriteByte (MSG_MULTICAST, STAT_FOUNDSECRETS);
+	WriteLong (MSG_MULTICAST, client.secrets);
 	msg_entity = client;
-	WriteByte (MSG_ONE, SVC_UPDATESTAT);
-	WriteByte (MSG_ONE, STAT_FOUNDSECRETS);
-	WriteByte (MSG_ONE, client.secrets);
+	multicast ('0 0 0', MULTICAST_ONE_R);
 
 #if 0
 	dprint ("trigger_secret: ");
@@ -110,12 +118,7 @@ static void(entity client) DiscoverSecret =
 	if ((self.spawnflags & SECRET_SUPER))
 		DiscoverSuperSecret (client);
 	else
-	{
-		if (self.message != "")
-			centerprint (client, self.message);
-		if (self.noise != "")
-			sound (client, CHAN_VOICE, self.noise, 1, ATTN_NORM);
-	}
+		ClientCenterPrint (client, self.message, self.noise);
 }
 
 // the trigger was just touched/killed/used
@@ -144,7 +147,8 @@ void() multi_trigger =
 			return;
 		found_secrets = found_secrets + 1;
 #if 0
-		WriteByte (MSG_ALL, SVC_FOUNDSECRET);
+		WriteByte (MSG_MULTICAST, SVC_FOUNDSECRET);
+		multicast ('0 0 0', MULTICAST_ALL);
 #endif
 		self.spawnflags |= SECRET_FOUND;
 
@@ -179,9 +183,10 @@ void() multi_trigger =
 		self.nextthink = time + self.wait;
 	}
 	else
-	{ // we can't just remove (self) here, because this is a touch function
-	 // called wheil C code is looping through area links...
-		self.touch = SUB_Null;
+	{
+		// we can't just remove (self) here, because this is a touch function
+		// called wheil C code is looping through area links...
+		self.touch = nullptr;
 		self.nextthink = time + 0.1;
 		self.think = SUB_Remove;
 	}
@@ -329,24 +334,22 @@ void() counter_use =
 
 	if (self.count != 0)
 	{
-		if (activator.classname == "player" &&
-			(self.spawnflags & SPAWNFLAG_NOMESSAGE) == 0)
+		if ((activator.flags & FL_CLIENT) && !(self.spawnflags & SPAWNFLAG_NOMESSAGE))
 		{
 			if (self.count >= 4)
-				centerprint (activator, "There are more to go...");
+				ClientCenterPrint (activator, "There are more to go...");
 			else if (self.count == 3)
-				centerprint (activator, "Only 3 more to go...");
+				ClientCenterPrint (activator, "Only 3 more to go...");
 			else if (self.count == 2)
-				centerprint (activator, "Only 2 more to go...");
+				ClientCenterPrint (activator, "Only 2 more to go...");
 			else
-				centerprint (activator, "Only 1 more to go...");
+				ClientCenterPrint (activator, "Only 1 more to go...");
 		}
 		return;
 	}
 
-	if (activator.classname == "player" &&
-		(self.spawnflags & SPAWNFLAG_NOMESSAGE) == 0)
-		centerprint (activator, "Sequence completed!");
+	if ((activator.flags & FL_CLIENT) && !(self.spawnflags & SPAWNFLAG_NOMESSAGE))
+		ClientCenterPrint (activator, "Sequence completed!");
 	self.enemy = activator;
 	multi_trigger ();
 }
@@ -470,24 +473,18 @@ void(vector org, entity death_owner) spawn_tdeath =
 	force_retouch = 2; // make sure even still objects get hit
 }
 
+float DESTINATION_NO_VELOCITY = 2;
+
 void() teleport_touch =
 {
 	entity t;
 	vector org;
 
-	if (self.targetname != "")
-	{
-		if (self.nextthink < time)
-		{
-			return; // not fired yet
-		}
-	}
+	if (self.targetname != "" && self.nextthink < time)
+		return; // not fired yet
 
-	if (self.spawnflags & PLAYER_ONLY)
-	{
-		if (other.classname != "player")
-			return;
-	}
+	if ((self.spawnflags & PLAYER_ONLY) && !(other.flags & FL_CLIENT))
+		return;
 
 	// only teleport living creatures
 	if (other.health <= 0 || other.solid != SOLID_SLIDEBOX)
@@ -498,8 +495,8 @@ void() teleport_touch =
 	// put a tfog where the player was
 	spawn_tfog (other.origin);
 
-	t = find (world, targetname, self.target);
-	if (!t)
+	t = SUB_FindRandomTarget (self.target);
+	if (t == world)
 		objerror ("couldn't find target");
 
 	// spawn a tfog flash in front of the destination
@@ -510,47 +507,52 @@ void() teleport_touch =
 	spawn_tdeath (t.origin, other);
 
 	// move the player and lock him down for a little while
-	if (!other.health)
+
+	org = t.origin;
+	if ((t.spawnflags & DESTINATION_NO_VELOCITY))
+		org_z -= 2;
+	setorigin (other, org);
+
+	other.angles = t.mangle;
+
+	if ((other.flags & FL_CLIENT))
 	{
-		other.origin = t.origin;
-		other.velocity = (v_forward * other.velocity_x)
-					   + (v_forward * other.velocity_y);
-		return;
+		other.fixangle = true;
+
+		if ((t.spawnflags & DESTINATION_NO_VELOCITY))
+		{
+			other.teleport_time = time;
+			other.velocity = '0 0 0';
+		}
+		else
+		{
+			other.teleport_time = time + 0.7;
+			other.velocity = v_forward * 300;
+		}
 	}
 
-	setorigin (other, t.origin);
-	other.angles = t.mangle;
-	if (other.classname == "player")
-	{
-		other.fixangle = 1;
-		other.teleport_time = time + 0.7;
-		other.velocity = v_forward * 300;
-	}
 	other.flags &= ~FL_ONGROUND;
 }
 
 void() info_teleport_destination =
 {
+	if (self.targetname == "")
+		objerror ("no targetname");
 	// this does nothing, just serves as a target spot
 	self.mangle = self.angles;
 	self.angles = '0 0 0';
-	self.model = "";
-	self.origin = self.origin + '0 0 27';
-	if (self.targetname == "")
-		objerror ("no targetname");
+	self.origin_z += 27;
 }
 
 void() teleport_use =
 {
 	self.nextthink = time + 0.2;
 	force_retouch = 2; // make sure even still objects get hit
-	self.think = SUB_Null;
+	self.think = SUB_Nop;
 }
 
 void() trigger_teleport =
 {
-	vector o;
-
 	InitTrigger ();
 	self.touch = teleport_touch;
 	// find the destination
@@ -559,11 +561,7 @@ void() trigger_teleport =
 	self.use = teleport_use;
 
 	if (!(self.spawnflags & SILENT))
-	{
-		precache_sound ("ambience/hum1.wav");
-		o = (self.mins + self.maxs) * 0.5;
-		ambientsound (o, "ambience/hum1.wav", 0.5, ATTN_STATIC);
-	}
+		SpawnAmbient ("ambience/hum1.wav", 0.5);
 }
 
 void() trigger_skill_touch =
@@ -595,13 +593,7 @@ void() trigger_onlyregistered_touch =
 		remove (self);
 	}
 	else
-	{
-		if (self.message != "")
-		{
-			centerprint (other, self.message);
-			sound (other, CHAN_BODY, "misc/talk.wav", 1, ATTN_NORM);
-		}
-	}
+		ClientCenterPrint (other, self.message, "misc/talk.wav");
 }
 
 void() trigger_onlyregistered =
@@ -619,14 +611,37 @@ void() hurt_on =
 
 void() hurt_touch =
 {
-	if (other.takedamage)
+	if (!other.takedamage)
+		return;
+
+	if (self.dmg >= 100)
 	{
-		self.nextthink = time + 1;
-		self.think = hurt_on;
-		T_Damage (other, self, self, self.dmg);
-		if (self.nextthink != -1)
-			self.solid = SOLID_NOT;
+		// instagib trigger
+
+		if ((other.flags & FL_GODMODE))
+			return;
+
+		other.items &= ~IT_INVULNERABILITY;
+		other.invincible_time = 0;
+		other.invincible_finished = 0;
+		other.effects &= ~EF_RED;
+
+		T_Damage (other, self, self, other.health + 99);
 	}
+	else
+	{
+		if (self.attack_finished != time && self.nextthink > time)
+			return;
+
+		T_Damage (other, self, self, self.dmg * 0.5);
+	}
+
+	if (other.health <= 0)
+		return;
+
+	self.think = hurt_on;
+	self.nextthink = time + 0.5;
+	self.attack_finished = time;
 }
 
 void() trigger_hurt =

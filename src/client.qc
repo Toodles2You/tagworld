@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,20 +15,21 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
+float SOUNDFLAG_NOTIFY = (SOUNDFLAG_NOSPACIALISE | SOUNDFLAG_NOREVERB | SOUNDFLAG_UNICAST);
+
+float SPOT_SPAWN = 1;
 float SPOT_VALID = 2048;
 
-float modelindex_eyes, modelindex_shield, modelindex_player;
-
-float intermission_running;
-float intermission_exittime;
+float gameover;
+float intermission_running, intermission_exittime;
 float restarting;
 
 void() restartlevel =
 {
-	restarting = TRUE;
+	restarting = true;
 	changelevel (mapname);
 }
 
@@ -40,109 +42,119 @@ void() SetChangeParms =
 		setspawnparms (self);
 		return;
 	}
-
 	SetNewParms ();
+	parm10 = self.items2;
 }
 
 void() SetNewParms =
 {
 	parm1 = (self.items & IT_AXE);
 	parm2 = 100;
-	parm3 = 0;
-	parm4 = 0;
-	parm5 = 0;
-	parm6 = 0;
-	parm7 = 0;
-	if (self.weapon == IT_AXE)
-		parm8 = IT_AXE;
-	else
-		parm8 = 0;
-	parm9 = 0;
+	parm8 = 0;
 }
 
 void() DecodeLevelParms =
 {
-	SetNewParms ();
-
 	self.items = parm1;
 	self.health = parm2;
-	self.armorvalue = parm3;
-	self.ammo_shells = parm4;
-	self.ammo_nails = parm5;
-	self.ammo_rockets = parm6;
-	self.ammo_cells = parm7;
 	self.weapon = -1;
-	W_SetWeapon (parm8);
-	self.armortype = parm9 * 0.01;
+
+	if ((self.items & parm8))
+		W_SetWeapon (parm8);
+	else
+		W_SelectBestWeapon ();
+
+	self.items2 = parm10;
 }
 
-entity() FindIntermission =
+static entity() FindIntermission =
 {
 	entity spot;
-	float cyc;
 
-	spot = find (world, classname, "info_intermission");
-	if (spot)
-	{ // pick a random one
-		cyc = random () * 4;
-		while (cyc > 1)
-		{
-			spot = find (spot, classname, "info_intermission");
-			if (!spot)
-				spot = find (spot, classname, "info_intermission");
-			cyc = cyc - 1;
-		}
+	spot = SUB_FindRandomEntity ("info_intermission");
+
+	if (spot != world)
 		return spot;
-	}
+
+	dprint ("FindIntermission: no info_intermission in level\n");
 
 	spot = find (world, classname, "info_player_start");
-	if (!spot)
-		dprint ("FindIntermission: no spot\n");
+
+	if (spot != world)
+		return spot;
+
+	spot = find (world, classname, "info_player_deathmatch");
 
 	return spot;
 }
 
 string nextmap;
 
-void() GotoNextMap =
+static void() GotoNextMap =
 {
-	if (cvar ("samelevel"))
+	string newmap;
+
+	intermission_exittime = 0;
+
+	if (intermission_running == -1 || cvar ("samelevel"))
+	{
+		intermission_running = -2;
 		changelevel (mapname);
+	}
 	else
-		changelevel (nextmap);
+	{
+		intermission_running = -1;
+		newmap = infokey (world, mapname);
+		if (newmap != "")
+			changelevel (newmap);
+		else if (nextmap != "")
+			changelevel (nextmap);
+		else
+			changelevel ("tag1");
+	}
 }
 
 static void() ExitIntermission =
 {
-	GotoNextMap ();
+	error ("level change failed");
 }
 
-static void() IntermissionThink =
+void() IntermissionThink =
 {
-	if (time < intermission_exittime)
+	if (intermission_running == 0)
 		return;
 
-	ExitIntermission ();
+	if (intermission_running == -1)
+		GotoNextMap ();
+	else if (intermission_running == -2)
+		ExitIntermission ();
+
+	if (intermission_exittime != 0 && intermission_exittime <= time)
+		GotoNextMap ();
 }
 
-void() execute_changelevel =
+static void() EnterIntermission =
 {
 	entity pos;
+
+	if (intermission_running != 0)
+		return;
 
 	intermission_running = 1;
 
 	// enforce a wait time before allowing changelevel
-	intermission_exittime = time + 15;
+	intermission_exittime = time + 10;
 
 	pos = FindIntermission ();
 
-	WriteByte (MSG_ALL, SVC_INTERMISSION);
-	WriteCoord (MSG_ALL, pos.origin_x);
-	WriteCoord (MSG_ALL, pos.origin_y);
-	WriteCoord (MSG_ALL, pos.origin_z);
-	WriteAngle (MSG_ALL, pos.mangle_x);
-	WriteAngle (MSG_ALL, pos.mangle_y);
-	WriteAngle (MSG_ALL, pos.mangle_z);
+	WriteByte (MSG_MULTICAST, SVC_INTERMISSION);
+	WriteCoord (MSG_MULTICAST, pos.origin_x);
+	WriteCoord (MSG_MULTICAST, pos.origin_y);
+	WriteCoord (MSG_MULTICAST, pos.origin_z);
+	WriteAngle (MSG_MULTICAST, pos.mangle_x);
+	WriteAngle (MSG_MULTICAST, pos.mangle_y);
+	WriteAngle (MSG_MULTICAST, pos.mangle_z);
+	multicast (pos.origin, MULTICAST_ALL);
 
 	other = find (world, classname, "player");
 	while (other != world)
@@ -155,7 +167,7 @@ void() execute_changelevel =
 		other.weaponmodel = "";
 		other.view_ofs = '0 0 0';
 		other.angles = pos.mangle;
-		other.fixangle = TRUE;
+		other.fixangle = true;
 		other.nextthink = time + 0.5;
 		other.takedamage = DAMAGE_NO;
 		other.solid = SOLID_NOT;
@@ -166,6 +178,14 @@ void() execute_changelevel =
 	}
 }
 
+void() execute_changelevel =
+{
+	self.think = nullptr;
+	self.nextthink = -1;
+
+	EnterIntermission ();
+}
+
 void() changelevel_touch =
 {
 	float noexit;
@@ -174,38 +194,36 @@ void() changelevel_touch =
 		return;
 
 	noexit = cvar ("noexit");
-
-	if ((noexit == 1) || ((noexit == 2) && (mapname != "start")))
+	if (noexit == 1 || (noexit == 2 && mapname != "start"))
 	{
 		T_Damage (other, self, self, 50000);
 		return;
 	}
 
-	bprint (PRINT_HIGH, other.netname);
-	bprint (PRINT_HIGH, " exited the level\n");
+	ClientActionPrint (other, PRINT_HIGH, "exited the level");
 
 	nextmap = self.map;
 
-	SUB_UseTargets ();
-
-	self.touch = SUB_Null;
+	self.touch = nullptr;
 
 	// we can't move people right now, because touch functions are called in the
 	// middle of C movement code, so set a think time to do it
 	self.think = execute_changelevel;
 	self.nextthink = time + 0.1;
+
+	SUB_UseTargets ();
 }
 
 void() trigger_changelevel =
 {
 	if (self.map == "")
-		objerror ("chagnelevel trigger doesn't have map");
+		objerror ("no level");
 
 	InitTrigger ();
 	self.touch = changelevel_touch;
 }
 
-void() respawn =
+void() ClientSpawn =
 {
 	SetNewParms ();
 	PutClientInServer ();
@@ -213,7 +231,7 @@ void() respawn =
 
 void() ClientKill =
 {
-	if (round_time <= 0)
+	if (!IsRoundRunning ())
 		return;
 	if (self.pausetime >= time)
 		return;
@@ -224,9 +242,9 @@ static float(vector org, float radius) GetPlayersInRadius =
 {
 	entity ent;
 	for (ent = findradius (org, radius); ent != world; ent = ent.chain)
-		if ((ent.flags & FL_CLIENT) != 0)
-			return TRUE;
-	return FALSE;
+		if ((ent.flags & FL_CLIENT))
+			return true;
+	return false;
 }
 
 static float(string cls) GetValidSpawnPoints =
@@ -248,7 +266,7 @@ static float(string cls) GetValidSpawnPoints =
 	return count;
 }
 
-static entity(string cls) SelectRandomSpawnPoint =
+entity(string cls) SelectRandomSpawnPoint =
 {
 	float count;
 	entity spot;
@@ -267,7 +285,6 @@ static entity(string cls) SelectRandomSpawnPoint =
 	dprint (" selected\n");
 #endif
 
-	spot = world;
 	for (spot = find (world, classname, cls); spot != world; spot = find (spot, classname, cls))
 	{
 		if ((spot.spawnflags & SPOT_VALID))
@@ -282,126 +299,81 @@ static entity(string cls) SelectRandomSpawnPoint =
 	return lastspawn;
 }
 
-static entity() SelectSpawnPoint =
+entity() SelectPlayerSpawnPoint =
 {
 	entity spot;
+
+	if (developer)
+	{
+		spot = find (world, classname, "info_player_start_test");
+
+		if (spot != world)
+			return spot;
+	}
 
 	spot = SelectRandomSpawnPoint ("info_player_deathmatch");
 
 	if (spot != world)
 		return spot;
 
+	dprint ("PutClientInServer: no info_player_deathmatch in level\n");
+
 	spot = find (world, classname, "info_player_start");
 
-	if (spot == world)
-		dprint ("PutClientInServer: no info_player_start on level\n");
+	if (spot != world)
+		return spot;
 
-	return spot;
+	dprint ("PutClientInServer: no info_player_start in level\n");
+
+	return world;
+}
+
+static void() ObserverSpawn =
+{
+	entity spot;
+
+	spot = FindIntermission ();
+
+	WriteByte (MSG_MULTICAST, SVC_INTERMISSION);
+	WriteCoord (MSG_MULTICAST, spot.origin_x);
+	WriteCoord (MSG_MULTICAST, spot.origin_y);
+	WriteCoord (MSG_MULTICAST, spot.origin_z);
+	WriteAngle (MSG_MULTICAST, spot.mangle_x);
+	WriteAngle (MSG_MULTICAST, spot.mangle_y);
+	WriteAngle (MSG_MULTICAST, spot.mangle_z);
+	msg_entity = self;
+	multicast ('0 0 0', MULTICAST_ONE_R);
+
+	self.items &= ~IT_INVENTORY;
+	self.invisible_finished = 0;
+	self.invincible_finished = 0;
+	self.super_damage_finished = 0;
+	self.radsuit_finished = 0;
+	self.weaponmodel = "";
+	self.view_ofs = '0 0 0';
+	self.angles = spot.mangle;
+	self.fixangle = true;
+	self.nextthink = time + 0.5;
+	self.takedamage = DAMAGE_NO;
+	self.solid = SOLID_NOT;
+	self.movetype = MOVETYPE_NONE;
+	self.modelindex = 0;
+	setorigin (self, spot.origin);
 }
 
 void() PutClientInServer =
 {
-	entity spot;
+	KillPlayerHead ();
 
-	spot = SelectSpawnPoint ();
+	self.button0 = 0;
+	self.button1 = 0;
+	self.button2 = 0;
 
-	self.classname = "player";
-	self.health = 100;
-	self.takedamage = DAMAGE_AIM;
-	self.solid = SOLID_SLIDEBOX;
-	if (self.movetype != MOVETYPE_NOCLIP && self.movetype != MOVETYPE_FLY)
-		self.movetype = MOVETYPE_WALK;
-	self.max_health = 100;
-	self.flags &= (FL_GODMODE | FL_NOTARGET);
-	self.flags |= FL_CLIENT;
-	self.air_finished = time - 999;
-	self.swim_flag = time - 999;
-	self.super_damage_finished = 0;
-	self.radsuit_finished = 0;
-	self.invisible_finished = 0;
-	self.invincible_finished = 0;
-	self.effects = 0;
-	self.invincible_time = 0;
+	PlayerSpawn ();
 
-	DecodeLevelParms ();
-
-	self.attack_finished = time;
-	self.pain_finished = time;
-	self.th_pain = player_pain;
-	self.th_die = PlayerDie;
-
-	self.deadflag = DEAD_NO;
-	// paustime is set by teleporters to keep the player from moving a while
-	self.pausetime = 0;
-
-	if (spot == world)
-	{
-		self.origin = '0 0 1';
-		self.origin_z -= self.mins_z;
-		self.angles = '0 0 0';
-	}
-	else
-	{
-		self.origin = spot.origin + '0 0 1';
-		self.angles = spot.angles;
-	}
-	self.fixangle = TRUE;
-
-	// oh, this is a hack!
-	setmodel (self, "progs/eyes.mdl");
-	modelindex_eyes = self.modelindex;
-
-	// oh, this is still a hack!
-	setmodel (self, "progs/shield.mdl");
-	modelindex_shield = self.modelindex;
-
-	setmodel (self, "progs/player.mdl");
-	modelindex_player = self.modelindex;
-
-	setsize (self, VEC_HULL_MIN, VEC_HULL_MAX);
-
-	self.view_ofs = '0 0 22';
-
-	self.velocity = '0 0 0';
-	self.jump_velocity = '0 0 0';
-	self.prev_origin = self.origin;
-	self.jump_flag = 0;
-	self.step_flag = 0;
-
-	PlayerStand ();
-
-	QueueTagCheck ();
-	CheckTagPauseTime (self);
-	
 	if (intermission_running)
 	{
-		spot = FindIntermission ();
-
-		msg_entity = self;
-		WriteByte (MSG_ONE, SVC_INTERMISSION);
-		WriteCoord (MSG_ONE, spot.origin_x);
-		WriteCoord (MSG_ONE, spot.origin_y);
-		WriteCoord (MSG_ONE, spot.origin_z);
-		WriteAngle (MSG_ONE, spot.mangle_x);
-		WriteAngle (MSG_ONE, spot.mangle_y);
-		WriteAngle (MSG_ONE, spot.mangle_z);
-
-		self.items &= ~IT_INVENTORY;
-		self.invisible_finished = 0;
-		self.invincible_finished = 0;
-		self.super_damage_finished = 0;
-		self.radsuit_finished = 0;
-		self.weaponmodel = "";
-		self.view_ofs = '0 0 0';
-		self.angles = spot.mangle;
-		self.fixangle = TRUE;
-		self.nextthink = time + 0.5;
-		self.takedamage = DAMAGE_NO;
-		self.solid = SOLID_NOT;
-		self.movetype = MOVETYPE_NONE;
-		self.modelindex = 0;
-		setorigin (self, spot.origin);
-
+		ObserverSpawn ();
 		return;
 	}
 
@@ -411,46 +383,42 @@ void() PutClientInServer =
 	spawn_tdeath (self.origin, self);
 }
 
-static void() SpawnPoint =
+void() info_player_start = {}
+
+void() info_player_deathmatch =
 {
 	self.spawnflags &= ~SPOT_VALID;
 }
 
-void() info_player_start =
+void() info_player_start_test =
 {
-	SpawnPoint ();
-}
-
-void() info_player_deathmatch =
-{
-	SpawnPoint ();
+	if (!developer || !(self.spawnflags & SPOT_SPAWN))
+		remove (self);
 }
 
 // for deathmatch; only called if a time or frag limit has expired
 void(float intermission) NextLevel =
 {
-	entity o;
+	entity ent;
 
-	if (mapname == "start")
+	if (intermission_running != 0)
 	{
-		mapname = "e1m1";
-		o = spawn ();
-		o.map = mapname;
+		if (!intermission)
+			GotoNextMap ();
+		return;
 	}
+
+	if (gameover)
+		return;
+
+	gameover = true;
+
+	ent = find (world, classname, "trigger_changelevel");
+
+	if (ent != world)
+		nextmap = ent.map;
 	else
-	{
-		o = find (world, classname, "trigger_changelevel");
-
-		if (!o)
-		{
-			mapname = "start";
-			o = spawn ();
-			o.map = mapname;
-		}
-	}
-
-	nextmap = o.map;
-	gameover = TRUE;
+		nextmap = "";
 
 	if (!intermission)
 	{
@@ -458,387 +426,79 @@ void(float intermission) NextLevel =
 		return;
 	}
 
-	if (o.nextthink < time)
+	if (ent == world)
 	{
-		o.think = execute_changelevel;
-		o.nextthink = time + 0.1;
+		ent = spawn ();
+		ent.map = nextmap;
+	}
+
+	ent.touch = nullptr;
+
+	if (ent.think != execute_changelevel)
+	{
+		ent.think = execute_changelevel;
+		ent.nextthink = time + 0.1;
 	}
 }
 
-void() PlayerDeathThink =
+void() ClientUpdateStats =
 {
-	float forward;
+	float delta, secs, mins;
 
-	if (self.flags & FL_ONGROUND)
+	if (IsRoundRunning ())
 	{
-		forward = vlen (self.velocity);
-		forward = forward - 1200 * frametime;
-		if (forward <= 0)
-			self.velocity = '0 0 0';
-		else
-			self.velocity = forward * normalize (self.velocity);
-	}
-
-	if (round_time <= 0)
-	{
-		// wait for all buttons released
-		if (self.deadflag == DEAD_DEAD)
-		{
-			if (self.button2 || self.button1 || self.button0)
-				return;
-			self.deadflag = DEAD_RESPAWNABLE;
-			return;
-		}
-
-		if (!self.button2 && !self.button1 && !self.button0)
-			return;
+		delta = ceil (round_time - time);
+		mins = floor (delta / 60);
+		secs = floor (delta - mins * 60);
+		self.armorvalue = mins * 100 + secs;
+		self.armorvalue = max (self.armorvalue, 0);
 	}
 	else
-	{
-		// wait for respawn time
-		if (self.deadflag == DEAD_DEAD)
-		{
-			if (self.pain_finished > time)
-				return;
-			self.deadflag = DEAD_RESPAWNABLE;
-		}
-	}
+		self.armorvalue = round_time;
 
-	self.button0 = 0;
-	self.button1 = 0;
-	self.button2 = 0;
-	respawn ();
+	mins = floor (self.tag_time / 60);
+	secs = floor (self.tag_time - mins * 60);
+	self.currentammo = mins * 100 + secs;
+	self.currentammo = max (self.currentammo, 0);
+
+	self.frags = -floor (self.currentammo);
 }
 
-void() PlayerJump =
+void() ClientUpdateStatsAll =
 {
-	float r;
+	entity oldself;
 
-	if (self.waterlevel >= 2)
-		return;
+	oldself = self;
 
-	if (!(self.flags & FL_JUMPRELEASED))
-		return;
+	for (self = nextent (world); self != world; self = nextent (self))
+		if ((self.flags & FL_CLIENT))
+			ClientUpdateStats ();
 
-	if (!(self.flags & FL_ONGROUND))
-	{
-		if (self.super_damage_finished > time && !(self.flags & FL_DOUBLEJUMP))
-		{
-			sound (self, CHAN_BODY, "items/damage3.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
-			// todo: horizontal velocity
-			self.jump_velocity = '0 0 0';
-			self.jump_velocity_z = 360;
-			self.fly_sound = time;
-			self.flags |= FL_DOUBLEJUMP;
-		}
-		return;
-	}
-
-	self.flags &= ~(FL_JUMPRELEASED | FL_DOUBLEJUMP);
-
-	self.button2 = 0;
-	r = random ();
-	if (r < 0.4)
-		sound (self, CHAN_BODY, "player/plyrjmp6.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
-	else if (r < 0.8)
-		sound (self, CHAN_BODY, "player/plyrjmp7.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
-	else
-		sound (self, CHAN_BODY, "player/plyrjmp8.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
-	self.prev_origin = self.origin;
-	self.step_flag = 0;
-}
-
-static void() CheckPauseTime =
-{
-	if (self.movetype == MOVETYPE_NOCLIP || self.movetype == MOVETYPE_FLY)
-	{
-		self.pausetime = time;
-		return;
-	}
-	// teleporters can force a non-moving pause time
-	if (time < self.pausetime)
-	{
-		self.maxspeed = 0;
-		self.gravity = 0;
-		self.velocity = '0 0 0';
-		self.flags &= ~(FL_ONGROUND | FL_JUMPRELEASED);
-	}
-}
-
-/*
-==============================================================================
-PlayerPreThink
-
-Called every frame before physics are run
-==============================================================================
-*/
-void() PlayerPreThink =
-{
-	if (intermission_running)
-	{
-		IntermissionThink ();
-		return;
-	}
-
-	if (self.view_ofs == '0 0 0')
-		return; // intermission or finale
-
-	makevectors (self.v_angle);
-
-	if (self.deadflag >= DEAD_DEAD)
-	{
-		PlayerDeathThink ();
-		return;
-	}
-
-	if (self.deadflag == DEAD_DYING)
-		return;
-
-	self.maxspeed = 320;
-	self.gravity = 1;
-
-	CheckTag ();
-
-	if (!CheckJumpPad (self.groundentity))
-	{
-		if (self.button2)
-			PlayerJump ();
-		else
-			self.flags = self.flags | FL_JUMPRELEASED;
-	}
-
-	CheckPauseTime ();
-}
-
-void(entity client, float keys) RemovePowerups =
-{
-	if (keys)
-		client.items &= ~IT_INVENTORY;
-	else
-		client.items &= ~IT_ARTS;
-	client.invisible_time = 0;
-	client.invisible_finished = 0;
-	client.invincible_time = 0;
-	client.invincible_finished = 0;
-	client.rad_time = 0;
-	client.radsuit_finished = 0;
-	client.super_time = 0;
-	client.super_damage_finished = 0;
-	client.effects &= ~(EF_DIMLIGHT | EF_RED | EF_BLUE | EF_GREEN);
-	client.modelindex = modelindex_player;
-	client.alpha = 0;
-}
-
-static void() CheckPowerups =
-{
-	if (self.health <= 0)
-		return;
-
-	self.modelindex = modelindex_player;
-	self.alpha = 0;
-
-	// sound and screen flash when items start to run out
-
-	// invisibility
-	if (self.invisible_finished)
-	{
-		if (self.invisible_finished < time + 3)
-		{
-			if (self.invisible_time == 1)
-			{
-				sprint (self, PRINT_HIGH, "Invisibility is fading\n");
-				stuffcmd (self, "bf\n");
-				sound (self, CHAN_AUTO, "items/inv2.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
-				self.invisible_time = time + 1;
-			}
-
-			if (self.invisible_time < time)
-			{
-				self.invisible_time = time + 1;
-				stuffcmd (self, "bf\n");
-			}
-		}
-
-		if (self.invisible_finished < time)
-		{
-			self.items &= ~IT_INVISIBILITY;
-			self.invisible_finished = 0;
-			self.invisible_time = 0;
-		}
-		if (self.invisible_finished > time)
-		{
-			self.frame = 0;
-			self.modelindex = modelindex_eyes;
-		}
-	}
-
-	// invincibility
-	if (self.invincible_finished)
-	{
-		if (self.invincible_finished < time + 3)
-		{
-			if (self.invincible_time == 1)
-			{
-				sprint (self, PRINT_HIGH, "Protection is almost burned out\n");
-				stuffcmd (self, "bf\n");
-				sound (self, CHAN_AUTO, "items/protect2.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
-				self.invincible_time = time + 1;
-			}
-
-			if (self.invincible_time < time)
-			{
-				self.invincible_time = time + 1;
-				stuffcmd (self, "bf\n");
-			}
-		}
-
-		if (self.invincible_finished < time)
-		{
-			self.items &= ~IT_INVULNERABILITY;
-			self.invincible_time = 0;
-			self.invincible_finished = 0;
-		}
-		if (self.invincible_finished > time)
-			self.effects |= EF_RED;
-		else
-			self.effects &= ~EF_RED;
-	}
-
-	// super damage
-	if (self.super_damage_finished)
-	{
-		if (self.super_damage_finished < time + 3)
-		{
-			if (self.super_time == 1)
-			{
-				sprint (self, PRINT_HIGH, "Haste is wearing off\n");
-				stuffcmd (self, "bf\n");
-				sound (self, CHAN_AUTO, "items/damage2.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
-				self.super_time = time + 1;
-			}
-
-			if (self.super_time < time)
-			{
-				self.super_time = time + 1;
-				stuffcmd (self, "bf\n");
-			}
-		}
-
-		if (self.super_damage_finished < time)
-		{
-			self.items &= ~IT_QUAD;
-			self.super_damage_finished = 0;
-			self.super_time = 0;
-		}
-		if (self.super_damage_finished > time)
-			self.effects |= EF_BLUE;
-		else
-			self.effects &= ~EF_BLUE;
-
-		self.maxspeed *= 1.3;
-	}
-
-	// suit
-	if (self.radsuit_finished)
-	{
-		if (self.radsuit_finished < time + 3)
-		{
-			if (self.rad_time == 1)
-			{
-				sprint (self, PRINT_HIGH, "Shield is failing\n");
-				stuffcmd (self, "bf\n");
-				sound (self, CHAN_AUTO, "items/suit2.wav", 1, ATTN_NORM, 0, SOUNDFLAG_FOLLOW);
-				self.rad_time = time + 1;
-			}
-
-			if (self.rad_time < time)
-			{
-				self.rad_time = time + 1;
-				stuffcmd (self, "bf\n");
-			}
-		}
-
-		if (self.radsuit_finished < time)
-		{
-			self.items &= ~IT_SUIT;
-			self.rad_time = 0;
-			self.radsuit_finished = 0;
-		}
-		if (self.radsuit_finished > time)
-		{
-#if 0
-			self.effects |= EF_GREEN;
-#endif
-			if (self.modelindex == modelindex_player)
-				self.modelindex = modelindex_shield;
-		}
-		else
-			self.effects &= ~EF_GREEN;
-	}
-}
-
-/*
-==============================================================================
-PlayerPostThink
-
-Called every frame after physics are run
-==============================================================================
-*/
-void() PlayerPostThink =
-{
-	if (self.view_ofs == '0 0 0')
-		return; // intermission or finale
-
-	if (self.impulse)
-		ImpulseCommands ();
-
-	if (self.deadflag)
-		return;
-
-	if (ApplyJumpVelocity ())
-	{
-		self.prev_origin = self.origin;
-		self.jump_flag = 0;
-		self.step_flag = 0;
-	}
-
-	W_WeaponFrame ();
-
-	// check to see if player landed and play landing sound
-	if ((self.jump_flag < -300) && (self.flags & FL_ONGROUND) &&
-		(self.health > 0))
-	{
-		sound (self, CHAN_VOICE, "player/land.wav", 1, ATTN_NORM);
-		self.prev_origin = self.origin;
-		self.jump_flag = 0;
-		self.step_flag = 0;
-	}
-
-	if (!(self.flags & FL_ONGROUND))
-		self.jump_flag = self.velocity_z;
-	else
-		self.flags &= ~FL_DOUBLEJUMP;
-
-	CheckPowerups ();
-	CheckPauseTime ();
+	self = oldself;
 }
 
 void() ClientConnect =
 {
+	self.items2 = 0;
+
 	self.secrets = 0;
 	self.secretflags = 0;
 
+	WriteByte (MSG_MULTICAST, SVC_UPDATESTATLONG);
+	WriteByte (MSG_MULTICAST, STAT_FOUNDSECRETS);
+	WriteLong (MSG_MULTICAST, 0);
 	msg_entity = self;
-	WriteByte (MSG_ONE, SVC_UPDATESTAT);
-	WriteByte (MSG_ONE, STAT_FOUNDSECRETS);
-	WriteByte (MSG_ONE, 0);
+	multicast ('0 0 0', MULTICAST_ONE_R);
 
-	ResetTagStats (self, TRUE);
+	ResetTagStats (self, true);
 
-	bprint (PRINT_HIGH, self.netname);
-	bprint (PRINT_HIGH, " entered the game\n");
+	SetNewParms ();
+
+	ClientActionPrint (self, PRINT_HIGH, "entered the game");
 
 	self.movetype = MOVETYPE_WALK;
+
+	InitPlayerHead ();
 }
 
 void() ClientDisconnect =
@@ -848,11 +508,12 @@ void() ClientDisconnect =
 		UntagPlayer ();
 		QueueTagCheck ();
 
-		bprint (PRINT_HIGH, self.netname);
-		bprint (PRINT_HIGH, " left the game\n");
+		ClientActionPrint (self, PRINT_HIGH, "left the game"); // dissociation
 
 		sound (self, CHAN_BODY, "player/tornoff2.wav", 1, ATTN_NORM);
 	}
+
+	KillPlayerHead ();
 
 	self.classname = "";
 	self.health = 0;
@@ -864,22 +525,17 @@ void() ClientDisconnect =
 	self.modelindex = 0;
 }
 
-void(entity client, entity attacker) ClientObituary =
+void(entity client, entity inflictor, entity attacker) ClientObituary =
 {
 	if (!(client.flags & FL_CLIENT))
 		return;
 
-	if (!intermission_running && !gameover && round_time > 0)
+	if (IsRoundRunning ())
 	{
-		if (client == attacker)
-			ModifyTagTime (client, 30);
-		else
-		{
-			if ((attacker.flags & FL_CLIENT))
-				ModifyTagTime (attacker, -3);
+		if (attacker != client && (attacker.flags & FL_CLIENT))
+			ModifyTagTime (attacker, -3);
 
-			ModifyTagTime (client, 15);
-		}
+		ModifyTagTime (client, 15);
 	}
 
 	bprint (PRINT_MEDIUM, client.netname);
@@ -889,24 +545,63 @@ void(entity client, entity attacker) ClientObituary =
 	case "player":
 	{
 		if (client == attacker)
-			bprint (PRINT_MEDIUM, " died by their own hands\n");
-		else if (client.axhitme)
 		{
-			bprint (PRINT_MEDIUM, " was poked too hard by ");
-			bprint (PRINT_MEDIUM, attacker.netname);
-			bprint (PRINT_MEDIUM, "\n");
+			switch (inflictor.classname)
+			{
+			case "missile":
+			{
+				if (!randomi (0, 19))
+					bprint (PRINT_MEDIUM, " rolled a 1\n");
+				else
+					bprint (PRINT_MEDIUM, " played with fire\n");
+				break;
+			}
+			case "misc_explobox":
+			case "misc_explobox2":
+			{
+				bprint (PRINT_MEDIUM, " exploded\n");
+				break;
+			}
+			default:
+			{
+				bprint (PRINT_MEDIUM, " died by their own hands\n");
+				break;
+			}
+			}
 		}
 		else
 		{
-			bprint (PRINT_MEDIUM, " died by ");
-			bprint (PRINT_MEDIUM, attacker.netname);
-			bprint (PRINT_MEDIUM, "'s hands\n");
+			switch (inflictor.classname)
+			{
+			case "missile":
+			{
+				bprint (PRINT_MEDIUM, " caught ");
+				bprint (PRINT_MEDIUM, attacker.netname);
+				bprint (PRINT_MEDIUM, "'s fireball\n");
+				break;
+			}
+			case "misc_explobox":
+			case "misc_explobox2":
+			{
+				bprint (PRINT_MEDIUM, " was launched into orbit by ");
+				bprint (PRINT_MEDIUM, attacker.netname);
+				bprint (PRINT_MEDIUM, "\n");
+				break;
+			}
+			default:
+			{
+				bprint (PRINT_MEDIUM, " died by ");
+				bprint (PRINT_MEDIUM, attacker.netname);
+				bprint (PRINT_MEDIUM, "'s hands\n");
+				break;
+			}
+			}
 		}
 		break;
 	}
 	case "trigger_hurt":
 	{
-		bprint (PRINT_MEDIUM, " was in the wrong place\n");
+		bprint (PRINT_MEDIUM, " fell or something\n");
 		break;
 	}
 	case "trigger_changelevel":
@@ -926,30 +621,20 @@ void(entity client, entity attacker) ClientObituary =
 		break;
 	}
 	case "teledeath":
-	{
-		bprint (PRINT_MEDIUM, " was telefragged");
-
-		if ((attacker.owner.flags & FL_CLIENT))
-		{
-			bprint (PRINT_MEDIUM, " by ");
-			bprint (PRINT_MEDIUM, attacker.owner.netname);
-
-			ModifyTagTime (attacker.owner, -3);
-		}
-
-		bprint (PRINT_MEDIUM, "\n");
-		break;
-	}
 	case "teledeath2":
 	{
-		bprint (PRINT_MEDIUM, " was denied entry");
+		if (attacker.classname == "teledeath")
+			bprint (PRINT_MEDIUM, " was telefragged");
+		else
+			bprint (PRINT_MEDIUM, " was denied entry");
 
 		if ((attacker.owner.flags & FL_CLIENT))
 		{
 			bprint (PRINT_MEDIUM, " by ");
 			bprint (PRINT_MEDIUM, attacker.owner.netname);
 
-			ModifyTagTime (attacker.owner, -3);
+			if (IsRoundRunning ())
+				ModifyTagTime (attacker.owner, -3);
 		}
 
 		bprint (PRINT_MEDIUM, "\n");
@@ -957,7 +642,7 @@ void(entity client, entity attacker) ClientObituary =
 	}
 	case "teledeath3":
 	{
-		bprint (PRINT_MEDIUM, " should've brought better protection\n");
+		bprint (PRINT_MEDIUM, " made a deal with the devil\n");
 		break;
 	}
 	case "trap_spikeshooter":
@@ -982,8 +667,92 @@ void(entity client, entity attacker) ClientObituary =
 	}
 	default:
 	{
-		bprint (PRINT_MEDIUM, " died\n");
+		bprint (PRINT_MEDIUM, " died mysteriously\n");
 		break;
 	}
 	}
+}
+
+void(entity client, string message, string sample = "") ClientCenterPrint =
+{
+	if (message == "")
+		return;
+	centerprint (client, message);
+	if (sample == "")
+		return;
+	ClientFeedback (client, sample);
+}
+
+void(entity client, string sample) ClientFeedback =
+{
+	if (sample == "")
+		sample = "misc/null.wav";
+
+	msg_entity = client;
+	sound (client, CHAN_AUTO, sample, 1, ATTN_NORM, 0, SOUNDFLAG_NOTIFY);
+}
+
+void(string sample) ClientFeedbackAll =
+{
+	entity client;
+
+	for (client = nextent (world); client != world; client = nextent (client))
+		if ((client.flags & FL_CLIENT))
+			ClientFeedback (client, sample);
+}
+
+void(string sample, entity client_one, string sample_one) ClientFeedbackAllButOne =
+{
+	entity client;
+
+	for (client = nextent (world); client != world; client = nextent (client))
+	{
+		if (!(client.flags & FL_CLIENT))
+			continue;
+
+		if (client == client_one)
+			ClientFeedback (client, sample_one);
+		else
+			ClientFeedback (client, sample);
+	}
+}
+
+void(entity who, float level, string what) ClientActionPrint =
+{
+	entity client;
+
+	for (client = nextent (world); client != world; client = nextent (client))
+	{
+		if (!(client.flags & FL_CLIENT))
+			continue;
+
+		if (client == who)
+			sprint (client, level, "You");
+		else
+			sprint (client, level, who.netname);
+	}
+
+	bprint (level, " ");
+	bprint (level, what);
+	bprint (level, "\n");
+}
+
+void(entity who, float level, string what) ClientItemPrint =
+{
+	entity client;
+
+	for (client = nextent (world); client != world; client = nextent (client))
+	{
+		if (!(client.flags & FL_CLIENT))
+			continue;
+
+		if (client == who)
+			sprint (client, level, "You");
+		else
+			sprint (client, level, who.netname);
+	}
+
+	bprint (level, " got the ");
+	bprint (level, what);
+	bprint (level, "\n");
 }

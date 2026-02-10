@@ -6,6 +6,7 @@
 #pragma flag enable vectorlogic
 #pragma flag enable lo
 #pragma flag enable subscope
+#pragma target fte
 
 csdefs.qc
 constant.qc

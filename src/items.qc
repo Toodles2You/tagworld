@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,18 +15,35 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 float ITEM_SUSPENDED = 4;
+float ITEM_OFF = 8;
 float ITEM_DORMANT = 2048;
+
+.string mdl;
 
 .float healamount, healtype;
 
 static void(string s) PlayerGrievance =
 {
+	vector yaw, dir;
+
 	if (self.attack_finished > time)
 		return;
+	// check player's facing direction
+	yaw = '0 0 0';
+	yaw_y = other.angles_y;
+	makevectors (yaw);
+	dir = self.origin - other.origin;
+	dir_z = 0;
+	dir = normalize (dir);
+	if (v_forward * dir < 0)
+	{
+		self.attack_finished = time + 2;
+		return;
+	}
 	if (self.enemy != other || (time - self.attack_finished) >= 1)
 	{
 		// see if they go away...
@@ -34,7 +52,7 @@ static void(string s) PlayerGrievance =
 		return;
 	}
 	// nope! tell them what for
-	centerprint (other, s);
+	ClientCenterPrint (other, s);
 	self.attack_finished = time + 2;
 }
 
@@ -53,15 +71,31 @@ static void() SuperfluousItem =
 	PlayerGrievance ("You do not need that right now...");
 }
 
-static void() RegenerateItem =
+static void() ReconcileGrievances =
 {
-	float snd;
+	if (self.enemy != other)
+		return;
+	self.enemy = world;
+	self.attack_finished = 0;
+}
 
-	if ((self.spawnflags & ITEM_DORMANT))
-		// only play dormant respawn sound for powerups to prevent sound spam
-		snd = (self.items & IT_INVENTORY) != 0;
-	else
-		snd = self.nextthink != -1;
+static float() MayTouchItem =
+{
+	if (!(other.flags & FL_CLIENT))
+		return false;
+	if (other.health <= 0)
+		return false;
+	if ((self.flags & FL_ONGROUND))
+		// chicanery to prevent grabbing powerups atop pillars from below
+		if ((other.origin_z + other.mins_z) < (self.origin_z + self.mins_z - 8))
+			return false;
+	return true;	
+}
+
+void() SUB_regen =
+{
+	if (self.solid == SOLID_TRIGGER)
+		return;
 
 	self.spawnflags &= ~ITEM_DORMANT;
 
@@ -79,27 +113,31 @@ static void() RegenerateItem =
 		return;
 	}
 
+	// play respawn sound
+	if (self.model == "" || self.alpha)
+		sound (self, CHAN_VOICE, "items/itembk2.wav", 1, ATTN_NORM);
+
+	if (self.think == SUB_regen)
+	{
+		self.think = nullptr;
+		self.nextthink = -1;
+	}
 	self.model = self.mdl; // restore original model
 	self.alpha = 0;
 	self.solid = SOLID_TRIGGER; // allow it to be touched again
-	// play respawn sound
-	if (snd)
-		sound (self, CHAN_VOICE, "items/itembk2.wav", 1, ATTN_NORM);
 	setorigin (self, self.origin);
 }
 
-void() SUB_regen =
+static void() RegenerateDormantItem =
 {
-	if ((self.spawnflags & ITEM_DORMANT))
-	{
-#if 0
-		dprint (self.classname);
-		dprint (": Regenerating on activation\n");
-#endif
+	if (!(self.spawnflags & ITEM_DORMANT))
 		return;
-	}
-
-	RegenerateItem ();
+	self.spawnflags &= ~ITEM_DORMANT;
+	self.model = self.mdl;
+	self.alpha = 0.075;
+	self.nextthink = time + 30;
+	self.think = SUB_regen;
+	AnnouncePowerups (self.nextthink);
 }
 
 static void(float t, float dormant) RespawnItem =
@@ -135,6 +173,11 @@ static void(float t, float dormant) RespawnItem =
 		self.nextthink = time + t;
 		self.think = SUB_regen;
 	}
+	else
+	{
+		self.nextthink = -1;
+		self.think = nullptr;
+	}
 
 	activator = other;
 	SUB_UseTargets ();
@@ -147,20 +190,7 @@ static void(float t, float dormant) RespawnItem =
 	}
 }
 
-void(string cls) RegenerateDormantItem =
-{
-	entity oldself;
-
-	oldself = self;
-
-	for (self = find (world, classname, cls); self != world; self = find (self, classname, cls))
-		if ((self.spawnflags & ITEM_DORMANT))
-			RegenerateItem ();
-
-	self = oldself;
-}
-
-void() RegenerateDormantItems =
+void() RespawnItems =
 {
 	entity oldself;
 
@@ -170,9 +200,49 @@ void() RegenerateDormantItems =
 	{
 		if (!(self.flags & FL_ITEM))
 			continue;
-		if (!(self.spawnflags & ITEM_DORMANT))
+		if (!(self.items & (IT_ARTS | IT_WEAPONS)))
 			continue;
-		RegenerateItem ();
+		RespawnItem (-1, true);
+	}
+
+	self = oldself;
+}
+
+void() RegenerateDormantPowerups =
+{
+	entity oldself;
+
+	oldself = self;
+
+	// only regenerate if all powerups are dormant
+	for (self = nextent (world); self != world; self = nextent (self))
+	{
+		if (!(self.flags & FL_ITEM))
+			continue;
+		if (!(self.items & (IT_ARTS | IT_WEAPONS)))
+			continue;
+		if (!(self.spawnflags & ITEM_DORMANT))
+		{
+#if 0
+			dprint ("Cannot queue powerup wave due to ");
+			dprint (self.classname);
+			dprint ("\n");
+#endif
+			return;
+		}
+	}
+
+#if 0
+	dprint ("Powerup wave queued\n");
+#endif
+
+	for (self = nextent (world); self != world; self = nextent (self))
+	{
+		if (!(self.flags & FL_ITEM))
+			continue;
+		if (!(self.items & (IT_ARTS | IT_WEAPONS)))
+			continue;
+		RegenerateDormantItem ();
 	}
 
 	self = oldself;
@@ -186,6 +256,14 @@ void() noclass =
 	remove (self);
 }
 
+void() item_use =
+{
+	if ((self.spawnflags & ITEM_DORMANT))
+		SUB_regen ();
+	else
+		RespawnItem (-1, true);
+}
+
 void() PlaceItem =
 {
 	float oldz;
@@ -193,19 +271,16 @@ void() PlaceItem =
 	self.flags = FL_ITEM; // make extra wide
 	self.solid = SOLID_TRIGGER;
 	self.velocity = '0 0 0';
-
-	// delay spawns until a round starts
-	if (!(self.items & IT_ARTS))
-		RespawnItem (-1, TRUE);
+	self.use = item_use;
 
 	if ((self.spawnflags & ITEM_SUSPENDED))
-		self.movetype = MOVETYPE_NONE;
+		self.movetype = MOVETYPE_FLY;
 	else
 	{
 		self.movetype = MOVETYPE_TOSS;
 		self.origin_z += 6;
 		oldz = self.origin_z;
-		if (!droptofloor (0, 0))
+		if (!droptofloor ())
 		{
 			dprint ("Bonus item fell out of level at ");
 			dprint (vtos (self.origin));
@@ -214,6 +289,12 @@ void() PlaceItem =
 			return;
 		}
 	}
+
+	if ((self.spawnflags & ITEM_OFF))
+	{
+		self.spawnflags &= ~ITEM_OFF;
+		self.use ();
+	}
 }
 
 static void() StartItem =
@@ -221,6 +302,54 @@ static void() StartItem =
 	self.spawnflags &= ~ITEM_DORMANT;
 	self.nextthink = time + 0.2; // items start after other solids
 	self.think = PlaceItem;
+}
+
+void() item_touch =
+{
+	if (!MayTouchItem ())
+		return;
+	if ((other.items2 & self.items2) == self.items2)
+	{
+		HaveItem ();
+		return;
+	}
+
+	ReconcileGrievances ();
+
+	ClientItemPrint (other, PRINT_LOW, self.netname);
+
+	sound (other, CHAN_ITEM, self.noise, 1, ATTN_NORM);
+	stuffcmd (other, "bf\n");
+	other.items2 |= self.items2;
+
+	if (self.wait >= 0)
+		RespawnItem (self.wait, false);
+	else
+		RespawnItem (-1, true);
+}
+
+void() item =
+{
+	if (!self.items)
+		objerror ("no items");
+
+	self.items2 = self.items;
+	self.items = 0;
+
+	if (self.model == "")
+		self.model = "progs/s_robert.spr";
+	if (self.noise == "")
+		self.noise = "misc/runekey.wav";
+	if (self.netname == "")
+		self.netname = "Item";
+
+	precache_model (self.model);
+	precache_sound (self.noise);
+
+	setmodel (self, self.model);
+	self.touch = item_touch;
+	setsize (self, '-16 -16 -24', '16 16 32');
+	StartItem ();
 }
 
 // T_Heal: add health to an entity, limiting health to max_health
@@ -249,22 +378,27 @@ void() item_health =
 {
 	self.touch = health_touch;
 
-	if (self.spawnflags & H_ROTTEN)
+	// quake map compatibility
+	self.origin += '16 16 0';
+
+	if ((self.spawnflags & H_ROTTEN))
 	{
 		precache_model ("progs/b_bh10.mdl");
 		precache_sound ("items/r_item1.wav");
 		setmodel (self, "progs/b_bh10.mdl");
+		setsize (self, '-16 -16 0', '16 16 32');
 		self.noise = "items/r_item1.wav";
-		self.healamount = 1;
+		self.healamount = 15;
 		self.healtype = 0;
 	}
-	else if (self.spawnflags & H_MEGA)
+	else if ((self.spawnflags & H_MEGA))
 	{
 		precache_model ("progs/b_bh100.mdl");
 		precache_sound ("items/r_item2.wav");
 		setmodel (self, "progs/b_bh100.mdl");
+		setsize (self, '-16 -16 0', '16 16 56');
 		self.noise = "items/r_item2.wav";
-		self.healamount = 10;
+		self.healamount = 100;
 		self.healtype = 2;
 	}
 	else
@@ -272,13 +406,11 @@ void() item_health =
 		precache_model ("progs/b_bh25.mdl");
 		precache_sound ("items/health1.wav");
 		setmodel (self, "progs/b_bh25.mdl");
+		setsize (self, '-16 -16 0', '16 16 32');
 		self.noise = "items/health1.wav";
-		self.healamount = 3;
+		self.healamount = 25;
 		self.healtype = 1;
 	}
-	// quake map compatibility
-	self.origin += '16 16 0';
-	setsize (self, '-16 -16 0', '16 16 56');
 	if (self.angles_y == 0)
 		self.angles_y = 360 * random ();
 	StartItem ();
@@ -286,22 +418,28 @@ void() item_health =
 
 void() health_touch =
 {
+	float amount;
 	string s;
 
 	if (round_time <= 0)
 		return;
-	if (!(other.flags & FL_CLIENT))
-		return;
-	if (other.health <= 0)
+	if (!MayTouchItem ())
 		return;
 
-	ModifyTagTime (other, -self.healamount);
+	if ((self.spawnflags & H_ROTTEN))
+		amount = 1;
+	else if ((self.spawnflags & H_MEGA))
+		amount = 10;
+	else
+		amount = 3;
+
+	ModifyTagTime (other, -amount);
 
 	sprint (other, PRINT_LOW, "You save ");
-	s = ftos (self.healamount);
+	s = ftos (amount);
 	sprint (other, PRINT_LOW, s);
 	sprint (other, PRINT_LOW, " second");
-	if (self.healamount != 1)
+	if (fabs (amount) != 1)
 		sprint (other, PRINT_LOW, "s");
 	sprint (other, PRINT_LOW, " \n");
 
@@ -309,16 +447,93 @@ void() health_touch =
 
 	stuffcmd (other, "bf\n");
 
-	RespawnItem (20, FALSE);
+	if ((self.spawnflags & H_MEGA))
+		RespawnItem (20, false);
+	else
+		RespawnItem (10, false);
+}
+
+void() weapon_touch =
+{
+	entity oldself;
+
+	if (!MayTouchItem ())
+		return;
+	if ((other.items & self.items & IT_WEAPONS))
+	{
+		HaveItem ();
+		return;
+	}
+	if (IsPlayerTagged (other))
+	{
+		IllegalItem ();
+		return;
+	}
+
+	ReconcileGrievances ();
+
+	// only allow one powerup at a time
+	RemovePowerups (other, true);
+	RemoveWeapons (other, false);
+
+	ClientItemPrint (other, PRINT_LOW, self.netname);
+
+	sound (other, CHAN_ITEM, "weapons/pkup.wav", 1, ATTN_NORM);
+	stuffcmd (other, "bf\n");
+	other.items |= self.items;
+
+	if ((self.items & IT_ROCKET_LAUNCHER))
+		ClientCenterPrint (other, "Magic missiles!");
+	if ((self.items & IT_LIGHTNING))
+		ClientCenterPrint (other, "Teleportation rune!");
+
+	if ((self.items & IT_ROCKETS))
+		other.ammo_rockets = max (other.ammo_rockets, 3);
+	if ((self.items & IT_CELLS))
+		other.ammo_cells = max (other.ammo_cells, 1);
+
+	oldself = self;
+	self = other;
+
+	W_SetWeapon (oldself.weapon);
+
+	self = oldself;
+
+	if (round_time <= 0)
+		RespawnItem (0, false);
+	else
+		RespawnItem (-1, true);
+}
+
+void() weapon_rocketlauncher =
+{
+	precache_sound ("weapons/pkup.wav");
+	precache_model ("progs/g_rock2.mdl");
+	setmodel (self, "progs/g_rock2.mdl");
+	self.items = (IT_ROCKET_LAUNCHER | IT_ROCKETS);
+	self.weapon = IT_ROCKET_LAUNCHER;
+	self.netname = "Fireball spell";
+	self.touch = weapon_touch;
+	setsize (self, '-16 -16 0', '16 16 56');
+	StartItem ();
+}
+
+void() weapon_lightning =
+{
+	precache_sound ("weapons/pkup.wav");
+	precache_model ("progs/g_light.mdl");
+	setmodel (self, "progs/g_light.mdl");
+	self.items = (IT_LIGHTNING | IT_CELLS);
+	self.weapon = IT_LIGHTNING;
+	self.netname = "Teleport spell";
+	self.touch = weapon_touch;
+	setsize (self, '-16 -16 0', '16 16 56');
+	StartItem ();
 }
 
 void() key_touch =
 {
-	if (round_time <= 0)
-		return;
-	if (!(other.flags & FL_CLIENT))
-		return;
-	if (other.health <= 0)
+	if (!MayTouchItem ())
 		return;
 	if ((other.items & self.items))
 	{
@@ -326,21 +541,21 @@ void() key_touch =
 		return;
 	}
 	// only allow one powerup at a time
-	if ((other.items & IT_ARTS))
+	if ((other.items & (IT_ARTS | IT_WEAPONS)))
 	{
 		IllegalItem ();
 		return;
 	}
 
-	sprint (other, PRINT_LOW, "You got the ");
-	sprint (other, PRINT_LOW, self.netname);
-	sprint (other, PRINT_LOW, "\n");
+	ReconcileGrievances ();
+
+	ClientItemPrint (other, PRINT_LOW, self.netname);
 
 	sound (other, CHAN_ITEM, self.noise, 1, ATTN_NORM);
 	stuffcmd (other, "bf\n");
 	other.items |= self.items;
 
-	RespawnItem (0, FALSE);
+	RespawnItem (0, false);
 }
 
 void() key_setsounds =
@@ -416,11 +631,72 @@ void() item_key2 =
 	StartItem ();
 }
 
+void() sigil_touch =
+{
+	if (!MayTouchItem ())
+		return;
+	if ((other.items2 & self.items2) == self.items2)
+	{
+		HaveItem ();
+		return;
+	}
+
+	ReconcileGrievances ();
+
+	ClientCenterPrint (other, "YOU'RE\nWINNER!");
+	ClientItemPrint (other, PRINT_LOW, self.netname);
+
+	sound (other, CHAN_ITEM, self.noise, 1, ATTN_NORM);
+	stuffcmd (other, "bf\n");
+	other.items2 |= self.items2;
+
+	RespawnItem (0, false);
+}
+
+void() item_sigil =
+{
+	self.items2 = (self.spawnflags & ~SPAWNFLAG_APPEARANCE) << 5;
+	self.spawnflags = (self.spawnflags & SPAWNFLAG_APPEARANCE) | ITEM_SUSPENDED;
+
+	if (!self.items2)
+		objerror ("no spawnflags");
+
+	precache_sound ("misc/runekey.wav");
+	self.noise = "misc/runekey.wav";
+
+	if ((self.items2 & IT2_RUNE4))
+	{
+		precache_model ("progs/end4.mdl");
+		setmodel (self, "progs/end4.mdl");
+	}
+	else if ((self.items2 & IT2_RUNE3))
+	{
+		precache_model ("progs/end3.mdl");
+		setmodel (self, "progs/end3.mdl");
+	}
+	else if ((self.items2 & IT2_RUNE2))
+	{
+		precache_model ("progs/end2.mdl");
+		setmodel (self, "progs/end2.mdl");
+	}
+	else
+	{
+		precache_model ("progs/end1.mdl");
+		setmodel (self, "progs/end1.mdl");
+	}
+
+	self.netname = "Magic MacGuffin";
+
+	self.touch = sigil_touch;
+	setsize (self, '-16 -16 -24', '16 16 32');
+	StartItem ();
+}
+
 void() powerup_touch =
 {
-	if (!(other.flags & FL_CLIENT))
-		return;
-	if (other.health <= 0)
+	entity oldself;
+
+	if (!MayTouchItem ())
 		return;
 	if ((other.items & self.items))
 	{
@@ -433,12 +709,13 @@ void() powerup_touch =
 		return;
 	}
 
-	// only allow one powerup at a time
-	RemovePowerups (other, TRUE);
+	ReconcileGrievances ();
 
-	sprint (other, PRINT_LOW, "You got the ");
-	sprint (other, PRINT_LOW, self.netname);
-	sprint (other, PRINT_LOW, "\n");
+	// only allow one powerup at a time
+	RemovePowerups (other, true);
+	RemoveWeapons (other, true);
+
+	ClientItemPrint (other, PRINT_LOW, self.netname);
 
 	sound (other, CHAN_AUTO, self.noise, 1, ATTN_NORM);
 	stuffcmd (other, "bf\n");
@@ -450,35 +727,41 @@ void() powerup_touch =
 		other.rad_time = 1;
 		other.radsuit_finished =
 			max (other.radsuit_finished, time) + 30;
-		// todo: i don't know how to better phrase this in a brief manner
-		centerprint (other, "You employ a frontal defense!");
+		ClientCenterPrint (other, "Frontal defense!");
+
+		oldself = self;
+		self = other;
+
+		W_SetWeapon (IT_SUIT);
+
+		self = oldself;
 	}
 	if ((self.items & IT_INVULNERABILITY))
 	{
 		other.invincible_time = 1;
 		other.invincible_finished =
 			max (other.invincible_finished, time) + 30;
-		centerprint (other, "You are immune to all attacks!");
+		ClientCenterPrint (other, "Protection!");
 	}
 	if ((self.items & IT_INVISIBILITY))
 	{
 		other.invisible_time = 1;
 		other.invisible_finished =
 			max (other.invisible_finished, time) + 30;
-		centerprint (other, "You are invisible... mostly!");
+		ClientCenterPrint (other, "Invisibility...?");
 	}
 	if ((self.items & IT_QUAD))
 	{
 		other.super_time = 1;
 		other.super_damage_finished =
 			max (other.super_damage_finished, time) + 30;
-		centerprint (other, "You can double jump!");
+		ClientCenterPrint (other, "Double jump!");
 	}
 
 	if (round_time <= 0)
-		RespawnItem (0, FALSE);
+		RespawnItem (0, false);
 	else
-		RespawnItem (60, TRUE);
+		RespawnItem (-1, true);
 }
 
 void() item_artifact_invulnerability =

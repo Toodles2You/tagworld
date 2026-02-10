@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,45 +15,51 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
-nosave float extensions;
-nosave float cheats;
+float EXT_SUPPORTED = 1;
+float EXT_PARTICLE = 2;
 
-void() main = {}
+nosave float extensions;
+nosave float developer;
+nosave float cheats;
 
 entity lastspawn;
 
-void() worldspawn =
+.string wad;
+.float worldtype;
+
+void() main = {}
+
+static void() CheckExtensions =
 {
 	extensions = 0;
 
 	if (cvar ("pr_checkextension"))
 	{
-		extensions |= 1;
-		if (builtin_find ("cvar_string"))
-			dprint (cvar_string ("pr_engine"));
-		else
-			dprint ("Engine");
-		dprint (" supports extensions\n");
+		extensions |= EXT_SUPPORTED;
 
 		if (builtin_find ("particle"))
-			extensions |= 2;
-
-		if (builtin_find ("globalstat"))
-			globalstat (STAT_ROUNDTIME, 2, "round_time");
-
-		if (builtin_find ("clientstat"))
-			clientstat (STAT_TAGTIME, 2, tag_time);
+			extensions |= EXT_PARTICLE;
 	}
-	else
-		dprint ("Engine does not support extensions\n");
+
+	if (cvari ("developer"))
+		developer = true;
 
 	if (cvari ("maxclients") < 2 || infokey (world, "*cheats") == "ON")
-		cheats = TRUE;
+		cheats = true;
+}
 
-	lastspawn = world;
+static void() CommonPrecache =
+{
+	precache_sound ("weapons/r_exp3.wav"); // used in C code
+	precache_sound ("weapons/sgun1.wav");
+	precache_sound ("weapons/ric1.wav"); // used in C code
+	precache_sound ("weapons/ric2.wav"); // used in C code
+	precache_sound ("weapons/ric3.wav"); // used in C code
+	precache_sound ("weapons/tink1.wav"); // used in C code
+	precache_sound ("weapons/bounce.wav");
 
 	precache_sound ("demon/dland2.wav"); // used in C physics code
 	precache_sound ("misc/h2ohit1.wav"); // used in C physics code
@@ -70,11 +77,18 @@ void() worldspawn =
 	precache_sound ("misc/r_tele3.wav");
 	precache_sound ("misc/r_tele4.wav");
 	precache_sound ("misc/r_tele5.wav");
+	precache_sound ("weapons/lock4.wav");
+	precache_sound ("weapons/lhit.wav");
+	precache_sound ("weapons/lstart.wav");
+	precache_sound ("weapons/lmiss.wav");
 
 	precache_sound ("player/gib.wav");
+#if 0
 	precache_sound ("player/udeath.wav");
+#endif
 	precache_sound ("player/tornoff2.wav");
 
+#if 0
 	precache_sound ("player/pain1.wav");
 	precache_sound ("player/pain2.wav");
 	precache_sound ("player/pain3.wav");
@@ -87,17 +101,22 @@ void() worldspawn =
 	precache_sound ("player/death3.wav");
 	precache_sound ("player/death4.wav");
 	precache_sound ("player/death5.wav");
+#endif
 
 	precache_sound ("weapons/ax1.wav");
 	precache_sound ("weapons/axhit1.wav");
 	precache_sound ("weapons/axhit2.wav");
 	precache_sound ("player/axhit1.wav");
 	precache_sound ("player/axhit2.wav");
+	precache_sound ("hknight/slash1.wav");
+	precache_sound ("misc/ready.wav");
 
 	precache_sound ("player/step1.wav");
 	precache_sound ("player/step2.wav");
 	precache_sound ("player/step3.wav");
 	precache_sound ("player/step4.wav");
+
+	precache_sound ("player/taunt.wav");
 
 	precache_sound ("items/protect2.wav");
 	precache_sound ("items/protect3.wav");
@@ -114,62 +133,46 @@ void() worldspawn =
 	precache_model ("progs/gib1.mdl");
 	precache_model ("progs/gib2.mdl");
 	precache_model ("progs/gib3.mdl");
+	precache_model ("progs/gib4.mdl");
+	precache_model ("progs/gib5.mdl");
+	precache_model ("progs/gib6.mdl");
 
 	precache_model ("progs/s_explod.spr");
 
 	precache_model ("progs/v_axe.mdl");
+	precache_model ("progs/v_rock.mdl");
+	precache_model ("progs/v_rock2.mdl");
+	precache_model ("progs/v_light.mdl");
+	precache_model ("progs/v_shield.mdl");
 
 	precache_model ("progs/bolt.mdl"); // used in C code
 	precache_model ("progs/bolt2.mdl"); // used in C code
 	precache_model ("progs/bolt3.mdl"); // used in C code
 
-	TagPrecache ();
+	precache_model ("progs/missile.mdl");
+	precache_model ("progs/s_tele.spr");
+}
 
-	// Setup light animation tables. 'a' is total darkness, 'z' is maxbright.
+void() worldspawn =
+{
+	CheckExtensions ();
 
-	// 0 normal
-	lightstyle (0, "m");
+	lastspawn = world;
 
-	// 1 flicker (first variety)
-	lightstyle (1, "mmnmmommommnonmmonqnmmo");
+	if (self.gravity != 0)
+		cvar_set ("sv_gravity", ftos (self.gravity));
+	else if (mapname == "e1m8")
+		cvar_set ("sv_gravity", "100");
+	else
+		cvar_set ("sv_gravity", "800");
 
-	// 2 slow strong pulse
-	lightstyle (2, "abcdefghijklmnopqrstuvwxyzyxwvutsrqponmlkjihgfedcba");
-
-	// 3 candle (first variety)
-	lightstyle (3, "mmmmmaaaaammmmmaaaaaabcdefgabcdefg");
-
-	// 4 fast strobe
-	lightstyle (4, "mamamamamama");
-
-	// 5 gentle pulse 1
-	lightstyle (5, "jklmnopqrstuvwxyzyxwvutsrqponmlkj");
-
-	// 6 flicker (second variety)
-	lightstyle (6, "nmonqnmomnmomomno");
-
-	// 7 candle (second variety)
-	lightstyle (7, "mmmaaaabcdefgmmmmaaaammmaamm");
-
-	// 8 candle (third variety)
-	lightstyle (8, "mmmaaammmaaammmabcdefaaaammmmabcdefmmmaaaa");
-
-	// 9 slow strobe (fourth variety)
-	lightstyle (9, "aaaaaaaazzzzzzzz");
-
-	// 10 fluorescent flicker
-	lightstyle (10, "mmamammmmammamamaaamammma");
-
-	// 11 slow pulse not fade to black
-	lightstyle (11, "abcdefghijklmnopqrrqponmlkjihgfedcba");
-
-	// styles 32-62 are assigned by the light program for switchable lights
-
-	// 63 testing
-	lightstyle (63, "a");
+	CommonPrecache ();
+	InitLightStyles ();
+	InitTag ();
 }
 
 void() StartFrame =
 {
+	IntermissionThink ();
 	TagThink ();
 }

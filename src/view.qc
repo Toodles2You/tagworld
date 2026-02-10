@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,28 +15,69 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
-#ifdef CSQC_SIMPLE
+#define ZOOM_IN_TIME 0.3
+#define ZOOM_OUT_TIME 0.15
 
-void() clearscene = #300;
-void(float mask) addentities = #301;
-float(float property, ...) setproperty = #303;
-void() renderscene = #304;
+float menu;
 
-const float MASK_ENGINE = 1;
-const float MASK_VIEWMODEL = 2;
+static float ancient_api, showscores, zoom, zoom_time;
 
-const float VF_MIN = 1;
-const float VF_SIZE = 4;
-const float VF_DRAWENGINESBAR = 20;
-const float VF_DRAWCROSSHAIR = 21;
+static float() GetZoomAlpha =
+{
+	float a;
+	a = time - zoom_time;
+	if (zoom)
+		a /= ZOOM_IN_TIME;
+	else
+		a /= ZOOM_OUT_TIME;
+	a = bound (0, a, 1);
+	return a;
+}
 
-#endif /* CSQC_SIMPLE */
+static void() UpdateFieldOfView =
+{
+	float a, fov, fov2;
 
-static float ancient_api;
-static float showscores;
+	if (!zoom && time - zoom_time >= ZOOM_OUT_TIME)
+	{
+		setsensitivityscaler (1);
+		return;
+	}
+
+	fov = getproperty (VF_AFOV);
+	fov2 = autocvar (r_zoom_fov, 22.5);
+
+	a = GetZoomAlpha ();
+	if (!zoom)
+		a = 1 - a;
+	if (a != 1)
+	{
+		a = a * a * (3 - 2 * a);
+		fov2 = fov + (fov2 - fov) * a;
+	}
+
+	setproperty (VF_AFOV, fov2);
+	setsensitivityscaler (fov2 / fov);
+}
+
+static void(float active) SetZoomActive =
+{
+	float t;
+
+	if (zoom == active)
+		return;
+
+	if (active)
+		t = ZOOM_IN_TIME;
+	else
+		t = ZOOM_OUT_TIME;
+	zoom_time = time - t * (1 - GetZoomAlpha ());
+
+	zoom = active;
+}
 
 void(float vwidth, float vheight, float notmenu) CSQC_UpdateView =
 {
@@ -45,13 +87,17 @@ void(float vwidth, float vheight, float notmenu) CSQC_UpdateView =
 	virtsize_y = vheight;
 	virtsize_z = 0;
 
+	menu = !notmenu;
+
 	clearscene ();
 	addentities (MASK_ENGINE | MASK_VIEWMODEL);
+	UpdateFieldOfView ();
 	setproperty (VF_MIN, '0 0 0');
 	setproperty (VF_SIZE, virtsize);
-	setproperty (VF_DRAWENGINESBAR, FALSE);
+	setproperty (VF_DRAWENGINESBAR, false);
 	// only draw crosshair if we have a weapon
-	setproperty (VF_DRAWCROSSHAIR, getstatf (STAT_WEAPONMODELI, 0, 23) != 0);
+	if (!menu && getstatf (STAT_WEAPONMODELI, 0, 23))
+		setproperty (VF_DRAWCROSSHAIR, true);
 	renderscene ();
 
 	if (ancient_api)
@@ -75,27 +121,42 @@ __wrap float(string cmdstr) CSQC_ConsoleCommand =
 	string cmd;
 
 	if (prior (cmdstr))
-		return TRUE;
+		return true;
 
 	tokenize_console (cmdstr);
 	cmd = argv (0);
 
 	if (cmd == "+showscores")
-		showscores = TRUE;
+		showscores = true;
 	else if (cmd == "-showscores")
-		showscores = FALSE;
+		showscores = false;
+	if (cmd == "+zoom")
+		SetZoomActive (true);
+	else if (cmd == "-zoom")
+		SetZoomActive (false);
+	else if (cmd == "zoom_in" || cmd == "zoom_out")
+		SetZoomActive (!zoom);
 	else
-		return FALSE;
+		return false;
 
-	return TRUE;
+	return true;
 }
 
 __wrap void(float apilevel, string enginename, float engineversion) CSQC_Init =
 {
-	ancient_api = (!apilevel && !enginename && !engineversion);
+	ancient_api = !apilevel && !enginename && !engineversion;
 
 	prior (apilevel, enginename, engineversion);
 
 	registercommand ("+showscores");
 	registercommand ("-showscores");
+	registercommand ("+zoom");
+	registercommand ("-zoom");
+	registercommand ("zoom_in");
+	registercommand ("zoom_out");
+
+	zoom = false;
+	zoom_time = -666;
 }
+
+__weak void() CSQC_Input_Frame = {}

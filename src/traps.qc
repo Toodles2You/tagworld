@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,7 +15,7 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 float SPAWNFLAG_SUPERSPIKE = 1;
@@ -116,7 +117,7 @@ void() Laser_Touch =
 		SpawnBlood (org, self.velocity * 0.2, 15);
 	else
 	{
-		if (extensions & 2)
+		if ((extensions & EXT_PARTICLE))
 			particle (org, '0 0 0', 239, 100);
 		else
 		{

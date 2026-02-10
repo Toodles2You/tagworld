@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,7 +15,7 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 float PLAT_LOW_TRIGGER = 1;
@@ -128,7 +129,7 @@ void() plat_crush =
 
 void() plat_use =
 {
-	self.use = SUB_Null;
+	self.use = nullptr;
 	if (self.state != STATE_UP)
 		objerror ("plat_use: not in up state");
 	plat_go_down ();
@@ -280,7 +281,6 @@ void() func_train =
 		precache_sound ("plats/train1.wav");
 	}
 
-	self.cnt = 1;
 	self.solid = SOLID_BSP;
 	self.movetype = MOVETYPE_PUSH;
 	self.blocked = train_blocked;

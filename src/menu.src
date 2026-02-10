@@ -1,6 +1,5 @@
 ../menu.dat
 
-#pragma autoproto
 #pragma flag enable iffloat
 #pragma flag enable ifvector
 #pragma flag enable vectorlogic
@@ -9,6 +8,7 @@
 #pragma target fte
 
 mdefs.qc
+constant.qc
 sui_sys.qc
 main.qc
 menu.qc

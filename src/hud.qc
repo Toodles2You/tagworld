@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,24 +15,23 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 static const string sb_items[] =
 {
-	"gfx/sb_key1",
-	"gfx/sb_key2",
+	"gfx/sb_key1.lmp",
+	"gfx/sb_key2.lmp",
 	"gfx/sb_invis.lmp",
 	"gfx/sb_invuln.lmp",
 	"gfx/sb_suit.lmp",
 	"gfx/sb_quad.lmp",
 };
 
-static float stat_items;
-static float stat_items2;
+static float stat_items, stat_items2;
 static float stat_health;
 static float stat_round_time;
-static float item_gettime[23];
+static float item_time[23];
 static float prev_intermission;
 static float respawn_time;
 
@@ -39,11 +39,14 @@ static void() Sbar_Init =
 {
 	float i;
 
-	for (i = 0; i < sb_items.length; i++)
-		precache_pic (sb_items[i], FALSE);
+	precache_pic ("gfx/sb_rocket.lmp", false);
+	precache_pic ("gfx/sb_cells.lmp", false);
 
-	precache_pic ("gfx/ranking.lmp", FALSE);
-	precache_pic ("gfx/finale.lmp", FALSE);
+	for (i = 0; i < sb_items.length; i++)
+		precache_pic (sb_items[i], false);
+
+	precache_pic ("gfx/ranking.lmp", false);
+	precache_pic ("gfx/finale.lmp", false);
 }
 
 static void() Sbar_UpdateStats =
@@ -57,14 +60,14 @@ static void() Sbar_UpdateStats =
 	if (stat_items != prev_items)
 		for (f = 0; f < 23; f++)
 			if ((stat_items & (1 << f)) && !(prev_items & (1 << f)))
-				item_gettime[f] = time;
+				item_time[f] = time;
 
 	prev_round_time = stat_round_time;
-	stat_round_time = getstatf (STAT_ROUNDTIME);
+	stat_round_time = getstatf (STAT_ARMOR);
 
-	if (stat_round_time > 0)
+	if (stat_round_time >= 0)
 	{
-		if (prev_round_time <= 0)
+		if (prev_round_time < 0)
 			Music_Play (MUSIC_START);
 
 		// update music for tagged state
@@ -114,7 +117,7 @@ static void(vector pos, string str) drawcenterstring =
 	drawrawstring (pos, str, '8 8 0', '1 1 1', 1);
 }
 
-static void(vector pos, float showscores, float alpha) Sbar_Scoreboard =
+static void(vector pos, float showscores) Sbar_Scoreboard =
 {
 	vector pos2;
 	float delta, secs, mins, dividend, total;
@@ -129,21 +132,27 @@ static void(vector pos, float showscores, float alpha) Sbar_Scoreboard =
 		pos2_y += 8;
 	}
 
-	if (stat_round_time >= 0)
+	if (stat_round_time == -1)
 	{
 		pos2_y += 2;
-		if (stat_round_time == 0)
-			drawcenterstring (pos2, "Waiting for players");
+		drawcenterstring (pos2, "Waiting for players");
+		pos2_y += 8;
+	}
+	else if (stat_round_time >= 0)
+	{
+		pos2_y += 2;
+		delta = stat_round_time;
+		if (delta > 500)
+			s = sprintf ("Round begins in %.0f", delta - 500);
 		else
 		{
-			delta = stat_round_time - time;
 			if (delta < 0)
 				delta = 0;
-			mins = floor (delta / 60);
-			secs = floor (delta - mins * 60);
+			mins = floor (delta / 100);
+			secs = floor (delta - mins * 100);
 			s = sprintf ("%1.0f:%02.0f", mins, secs);
-			drawcenterstring (pos2, s);
 		}
+		drawcenterstring (pos2, s);
 		pos2_y += 8;
 	}
 
@@ -164,50 +173,71 @@ static void(vector pos, float showscores, float alpha) Sbar_Scoreboard =
 
 static void(float num, vector pos) Sbar_Item =
 {
-	drawpic (pos, sb_items[num], '32 32 0', '1 1 1', 1);
+	drawpic (pos, sb_items[num], '128 128 0', '1 1 1', 1);
 }
 
-static void(vector pos, float alpha) Sbar_Inventory =
+static void(vector pos) Sbar_Inventory =
 {
-	float i, width;
+	float i, weapons;
 	vector pos2;
 
-	width = 2;
-	for (i = 0; i < sb_items.length; i++)
-		if (stat_items & (IT_KEY1 << i))
-			width += 34;
+#if 0
+	weapons = !autocvar (r_drawviewmodel, 1);
+#else
+	weapons = true;
+#endif
 
 	pos2 = pos;
-	pos2_x += 2;
-	pos2_x -= width * 0.5;
+
+	if (weapons)
+	{
+		if ((stat_items & IT_ROCKETS))
+		{
+			drawpic (pos2 - '128 0 0', "gfx/sb_rocket.lmp", '128 128 0', '1 1 1', 1);
+			pos2_x -= 32;
+		}
+		if ((stat_items & IT_CELLS))
+		{
+			drawpic (pos2 - '128 0 0', "gfx/sb_cells.lmp", '128 128 0', '1 1 1', 1);
+			pos2_x -= 32;
+		}
+	}
+
 	for (i = 0; i < sb_items.length; i++)
+	{
 		if (stat_items & (IT_KEY1 << i))
 		{
-			Sbar_Item (i, pos2);
-			pos2_x += 34;
+			if ((IT_KEY1 << i) != IT_SUIT || weapons)
+			{
+				Sbar_Item (i, pos2 - '128 0 0');
+				pos2_x -= 32;
+			}
 		}
+	}
 }
 
-static void(vector pos, float alpha) Sbar_Status =
+static void(vector pos) Sbar_Status =
 {
 	float delta, secs, mins;
 	string s;
 
-	if (stat_round_time <= 0)
+	if (stat_round_time < 0)
 		return;
 
-	delta = getstatf (STAT_TAGTIME, 0, 23);
+	delta = getstatf (STAT_AMMO);
 	if (delta < 0)
 		delta = 0;
-	mins = floor (delta / 60);
-	secs = floor (delta - mins * 60);
+	mins = floor (delta / 100);
+	secs = floor (delta - mins * 100);
 	s = sprintf ("%1.0f:%02.0f", mins, secs);
 	// blinking arrow
 	if ((stat_items & IT_AXE) && !(secs & 1))
 		s = sprintf ("\x0d %s  ", s);
 	drawcenterstring (pos, s);
 
-	if (stat_health <= 0)
+	if (stat_round_time > 500)
+		drawcenterstring (pos - '0 10 0', "[F1] \"Have fun\"");
+	else if (stat_health <= 0)
 	{
 		secs = ceil (respawn_time - time);
 		if (secs <= 0)
@@ -222,7 +252,7 @@ static void(vector pos, float alpha) Sbar_Status =
 		drawcenterstring (pos - '0 10 0', "Not It");
 }
 
-static void(vector pos, float alpha) Sbar_CommandPalette =
+static void(vector pos) Sbar_CommandPalette =
 {
 	drawcenterstring (pos - '0 10 0', "[F1] Start game");
 	drawcenterstring (pos, "[F2] Next level");
@@ -231,7 +261,7 @@ static void(vector pos, float alpha) Sbar_CommandPalette =
 static void(vector virtsize, float showscores) Sbar_Draw =
 {
 	vector pos;
-	float viewsize, alpha;
+	float viewsize;
 
 	pos_x = virtsize_x * 0.5;
 	pos_y = virtsize_y;
@@ -239,52 +269,48 @@ static void(vector virtsize, float showscores) Sbar_Draw =
 
 	Sbar_UpdateStats ();
 
+	if (menu)
+		return;
+
 	viewsize = cvar ("viewsize");
-	alpha = autocvar (scr_sbaralpha, 0.75);
 
 	pos_y -= 2;
 
-	if (viewsize < 110)
-	{
-		pos_y -= 34;
-		Sbar_Inventory (pos, alpha);
-		pos_y -= 2;
-	}
-
 	// todo: make this less of a hack
-	if (stat_round_time == 0 && time >= 10)
+	if (viewsize < 120 || showscores)
 	{
 		pos_y -= 10;
-		Sbar_CommandPalette (pos, alpha);
-		pos_y -= 12;
-	}
-	else if (viewsize < 120 || showscores || stat_health <= 0)
-	{
-		pos_y -= 10;
-		Sbar_Status (pos, alpha);
+		if (stat_round_time == -1 && time >= 10)
+			Sbar_CommandPalette (pos);
+		else
+			Sbar_Status (pos);
 		pos_y -= 12;
 	}
 
-	if (viewsize >= 110 && showscores)
-	{
-		pos_y -= 34;
-		Sbar_Inventory (pos, alpha);
-		pos_y -= 2;
-	}
+	pos_x = virtsize_x - 2;
+	pos_y = virtsize_y - 130;
 
+	if (viewsize < 110 || showscores)
+		Sbar_Inventory (pos);
+
+	pos_x = virtsize_x * 0.5;
 	pos_y = 0;
 
 	pos_y += 2;
 
-	if (viewsize < 120 || showscores || stat_health <= 0)
-		Sbar_Scoreboard (pos, showscores, alpha);
+	if (viewsize < 120 || showscores)
+		Sbar_Scoreboard (pos, showscores);
 }
 
 static void(vector virtsize, float showscores) Sbar_DeathmatchScoreboard =
 {
 	float i, me, spectator, viewentity, alt, team, dividend, total, base, secs;
+	float delta, mins;
 	vector pos, topcolor;
 	string name, s;
+
+	if (menu)
+		return;
 
 	if (!showscores && !intermission)
 		return;
@@ -294,11 +320,11 @@ static void(vector virtsize, float showscores) Sbar_DeathmatchScoreboard =
 
 	base = 2;
 
-	if (world.message != "" || stat_round_time >= 0 || total != 0 || dividend != 0)
+	if (world.message != "" || stat_round_time >= -1 || total != 0 || dividend != 0)
 	{
 		if (world.message != "")
 			base += 10;
-		if (stat_round_time >= 0)
+		if (stat_round_time >= -1)
 			base += 10;
 		if (total != 0 || dividend != 0)
 			base += 10;
@@ -315,7 +341,7 @@ static void(vector virtsize, float showscores) Sbar_DeathmatchScoreboard =
 	pos_y += 26;
 
 	me = 0;
-	alt = FALSE;
+	alt = false;
 
 	for (i = -1; ; i--)
 	{
@@ -329,31 +355,49 @@ static void(vector virtsize, float showscores) Sbar_DeathmatchScoreboard =
 		if (spectator)
 			continue;
 
+		topcolor = stov (getplayerkeyvalue (i, "topcolor_rgb"));
+
+		// alternate between values a bit to create contrast
+		topcolor *= 0.9 + 0.2 * alt;
+		alt = !alt;
+
 		if (!me)
 		{
 			viewentity = stof (getplayerkeyvalue (i, "viewentity"));
 
 			if (viewentity == player_localentnum)
 			{
-				// blinking arrow
-				if ((time * 4) & 1)
-					name = sprintf ("\x0d %s  ", name);
+				// pulsing background
+				topcolor *= 1.25 + fabs (cos (time * 0.5 * M_PI)) * 0.25;
 				me = i;
 			}
 		}
 
-		team = stof (getplayerkeyvalue (i, "team"));
-		if (team != 0)
-			topcolor = '0 0 0';
+#if 0
+		if (intermission)
+			drawfill (pos + '-144 0 0', '288 12 0', topcolor, 1, 0);
 		else
-			topcolor = stov (getplayerkeyvalue (i, "topcolor_rgb"));
-		if (alt)
-			topcolor *= 0.9;
-		alt = !alt;
-
-		drawfill (pos + '-84 0 0', '168 12 0', topcolor, 1, 0);
+#endif
+			drawfill (pos + '-84 0 0', '168 12 0', topcolor, 1, 0);
 
 		pos_y += 2;
+
+		if (!intermission)
+		{
+			team = stof (getplayerkeyvalue (i, "team"));
+			// blinking arrow for tagged player
+			if (team && ((time * 4) & 1))
+				name = strcat ("\x0d ", name, "  ");
+			else
+				name = strcat ("  ", name, "  ");
+		}
+		else
+		{
+			delta = -stof (getplayerkeyvalue (i, "frags"));
+			mins = floor (delta / 100);
+			secs = floor (delta - mins * 100);
+			name = sprintf ("%s | %1.0f:%02.0f", name, mins, secs);
+		}
 
 		drawcenterstring (pos, name);
 
@@ -383,8 +427,10 @@ static void(vector virtsize, float showscores) Sbar_DeathmatchScoreboard =
 
 		pos_y -= 12;
 
+		drawcenterstring (pos - '0 10 0', "[F1] \"Good game\"");
+
 		// todo: make this less of a hack
-		secs = ceil (intermission_time + 15 - time);
+		secs = ceil (intermission_time + 10 - time);
 		if (secs <= 0)
 			s = "Preparing to change level";
 		else
@@ -401,18 +447,51 @@ void(float apilevel, string enginename, float engineversion) CSQC_Init =
 
 void() CSQC_WorldLoaded =
 {
-	float f;
+	float f, music_track;
 
 	stat_items = 0;
 	stat_items2 = 0;
 	stat_health = 0;
-	stat_round_time = 0;
+	stat_round_time = -1;
 	for (f = 0; f < 23; f++)
-		item_gettime[f] = 0;
-	prev_intermission = FALSE;
+		item_time[f] = 0;
+	prev_intermission = false;
 	respawn_time = 0;
 
-	Music_Stop ();
+	music_track = 1;
+
+	// parse worldspawn fields
+
+	string token = getentitytoken ();
+
+	if (token == "{")
+	{
+		while (TRUE)
+		{
+			token = getentitytoken ();
+			if (token == "" || token == "{" || token == "}")
+				break;
+
+			string key = token;
+
+			token = getentitytoken ();
+			if (token == "" || token == "{" || token == "}")
+				break;
+
+			string value = token;
+
+			switch (key)
+			{
+			case "sounds":
+			{
+				music_track = rint (stof (value));
+				break;
+			}
+			}
+		}
+	}
+
+	Music_SetTrack (music_track);
 }
 
 void() StartFrame =
@@ -434,10 +513,10 @@ void(vector virtsize, float showscores) CSQC_DrawScores =
 
 float(string cmdstr) CSQC_ConsoleCommand =
 {
-	return FALSE;
+	return false;
 }
 
 float(float evtype, float scanx, float chary, float devid) CSQC_InputEvent =
 {
-	return FALSE;
+	return false;
 }

@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,7 +15,7 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 float DOOR_START_OPEN = 1;
@@ -22,6 +23,17 @@ float DOOR_DONT_LINK = 4;
 float DOOR_GOLD_KEY = 8;
 float DOOR_SILVER_KEY = 16;
 float DOOR_TOGGLE = 32;
+
+.float speed;
+
+.vector mangle;
+
+.float t_length, t_width;
+
+.vector dest1, dest2;
+.float wait;
+.entity trigger_field;
+.string noise4;
 
 /*
 Doors are similar to buttons, but can spawn a fat trigger field around them
@@ -38,7 +50,7 @@ void() door_blocked =
 {
 	// if a door has a negative wait, it would never come back if blocked, so
 	// let it just squash the object to death real fast
-	if (self.wait < 0 || self.items || self.targetname != "")
+	if (self.wait < 0 || self.items || self.items2 || self.targetname != "")
 	{
 		if (self.dmg != 0 && self.owner.attack_finished <= time)
 		{
@@ -197,13 +209,9 @@ void() door_touch =
 	self.owner.attack_finished = time + 2;
 
 	// key door stuff
-	if (!self.items)
+	if (!self.items && !self.items2)
 	{
-		if (self.owner.message != "")
-		{
-			centerprint (other, self.owner.message);
-			sound (other, CHAN_VOICE, "misc/talk.wav", 1, ATTN_NORM);
-		}
+		ClientCenterPrint (other, self.owner.message, "misc/talk.wav");
 		return;
 	}
 
@@ -242,15 +250,22 @@ void() door_touch =
 				s = "You need the gold key";
 		}
 
-		if (s != "")
-		{
-			centerprint (other, s);
-			sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);	
-		}
+		ClientCenterPrint (other, s);
+		sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);
+		return;
+	}
+
+	if ((self.items2 & other.items2) != self.items2)
+	{
+		if (self.owner.message != "")
+			ClientCenterPrint (other, self.owner.message);
+
+		sound (self, CHAN_VOICE, self.noise3, 1, ATTN_NORM);
 		return;
 	}
 
 	other.items &= ~self.items;
+	other.items2 &= ~self.items2;
 	sound (self, CHAN_ITEM, self.noise4, 1, ATTN_NORM);
 	door_use ();
 }
@@ -275,18 +290,18 @@ entity(vector fmins, vector fmaxs) spawn_field =
 float(entity e1, entity e2) EntitiesTouching =
 {
 	if (e1.mins_x > e2.maxs_x)
-		return FALSE;
+		return false;
 	if (e1.mins_y > e2.maxs_y)
-		return FALSE;
+		return false;
 	if (e1.mins_z > e2.maxs_z)
-		return FALSE;
+		return false;
 	if (e1.maxs_x < e2.mins_x)
-		return FALSE;
+		return false;
 	if (e1.maxs_y < e2.mins_y)
-		return FALSE;
+		return false;
 	if (e1.maxs_z < e2.mins_z)
-		return FALSE;
-	return TRUE;
+		return false;
+	return true;
 }
 
 void() LinkDoors =
@@ -333,6 +348,8 @@ void() LinkDoors =
 			if (self.targetname != "")
 				return;
 			if (self.items)
+				return;
+			if (self.items2)
 				return;
 
 			self.owner.trigger_field = spawn_field (cmins, cmaxs);
@@ -441,6 +458,7 @@ void() func_door =
 	self.blocked = door_blocked;
 	self.use = door_use;
 
+	self.items2 = self.items;
 	self.items = 0;
 	if (self.spawnflags & DOOR_SILVER_KEY)
 		self.items |= IT_KEY1;
@@ -497,6 +515,7 @@ float SECRET_YES_SHOOT = 16; // shootable even if targeted
 
 void() fd_secret_use =
 {
+	string omessage;
 	float temp;
 
 	self.health = 10000;
@@ -505,13 +524,16 @@ void() fd_secret_use =
 	if (self.origin != self.oldorigin)
 		return;
 
-	self.message = ""; // no more message
+	omessage = self.message;
+	self.message = ""; // door message are for touch only
 
 	SUB_UseTargets ();
 
+	self.message = omessage;
+
 	if (!(self.spawnflags & SECRET_NO_SHOOT))
 	{
-		self.th_pain = SUB_null_pain;
+		self.th_pain = nullptr;
 		self.takedamage = DAMAGE_NO;
 	}
 	self.velocity = '0 0 0';
@@ -618,18 +640,18 @@ void() secret_blocked =
 
 void() secret_touch =
 {
+	if (self.origin != self.oldorigin)
+		return;
 	if (other.classname != "player")
+		return;
+	if (other.health <= 0)
 		return;
 	if (self.attack_finished > time)
 		return;
 
 	self.attack_finished = time + 2;
 
-	if (self.message != "")
-	{
-		centerprint (other, self.message);
-		sound (other, CHAN_BODY, "misc/talk.wav", 1, ATTN_NORM);
-	}
+	ClientCenterPrint (other, self.message, "misc/talk.wav");
 }
 
 void() func_door_secret =

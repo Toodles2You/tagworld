@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,7 +15,7 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
 float() crandom =
@@ -22,9 +23,23 @@ float() crandom =
 	return 2 * (random () - 0.5);
 }
 
-float(vector a, vector b) crossproduct =
+float(vector a, vector b) crossproduct2 =
 {
 	return a_x * b_y - b_x * a_y;
+}
+
+void(vector v_angle, float spread) MakeAimVectors =
+{
+	float a;
+
+	a = M_PI * 2 * crandom ();
+
+	spread *= 0.5 + 0.5 * random ();
+
+	v_angle_x += sin (a) * spread;
+	v_angle_y += cos (a) * spread;
+
+	makevectors (v_angle);
 }
 
 void(vector org) SpawnGunshot =
@@ -38,65 +53,9 @@ void(vector org) SpawnGunshot =
 	multicast (org, MULTICAST_PVS);
 }
 
-static void() W_AxeHitSound =
-{
-	if (random () < 0.5)
-		sound (self, CHAN_WEAPON, "weapons/axhit1.wav", 1, ATTN_NORM);
-	else
-		sound (self, CHAN_WEAPON, "weapons/axhit2.wav", 1, ATTN_NORM);
-}
-
-void() W_FireAxe =
-{
-	vector source;
-	entity hit;
-	vector org;
-
-	makevectors (self.v_angle);
-	source = self.origin + self.view_ofs;
-	traceline (source, source + v_forward * 64, MOVE_LAGGED, self);
-	if (trace_fraction == 1.0)
-		return;
-
-	hit = trace_ent;
-	org = trace_endpos - v_forward * 4;
-
-	if (hit != world)
-		hit.axhitme = TRUE;
-	if (T_Damage (hit, self, self, 20))
-	{
-		W_AxeHitSound ();
-		SpawnBlood (org, '0 0 0', 20);
-	}
-	else
-	{ // hit wall
-		sound (self, CHAN_WEAPON, "player/axhit2.wav", 1, ATTN_NORM);
-		SpawnGunshot (org);
-	}
-	if (hit != world)
-		hit.axhitme = FALSE;
-}
-
-static void() W_SwingAxe =
-{
-	float r;
-
-	sound (self, CHAN_WEAPON, "weapons/ax1.wav", 1, ATTN_NORM);
-	r = random ();
-	if (r < 0.45)
-		player_axe1 ();
-	else if (r < 0.9)
-		player_axec1 ();
-	else if (r < 0.95)
-		player_axeb1 ();
-	else
-		player_axed1 ();
-	self.attack_finished = time + 0.5;
-}
-
 void(vector org, vector vel, float damage) SpawnBlood =
 {
-	if (extensions & 2)
+	if ((extensions & EXT_PARTICLE))
 		particle (org, vel * 0.1, 73, damage * 2);
 	else
 	{
@@ -110,6 +69,18 @@ void(vector org, vector vel, float damage) SpawnBlood =
 	}
 }
 
+void(float type) BecomeExplosion =
+{
+	WriteByte (MSG_MULTICAST, SVC_TEMPENTITY);
+	WriteByte (MSG_MULTICAST, type);
+	WriteCoord (MSG_MULTICAST, self.origin_x);
+	WriteCoord (MSG_MULTICAST, self.origin_y);
+	WriteCoord (MSG_MULTICAST, self.origin_z);
+	multicast (self.origin, MULTICAST_PHS);
+
+	remove (self);
+}
+
 void() W_SetWeaponModel =
 {
 	switch (self.weapon)
@@ -119,6 +90,21 @@ void() W_SetWeaponModel =
 		self.weaponmodel = "progs/v_axe.mdl";
 		break;
 	}
+	case IT_ROCKET_LAUNCHER:
+	{
+		self.weaponmodel = "progs/v_rock2.mdl";
+		break;
+	}
+	case IT_LIGHTNING:
+	{
+		self.weaponmodel = "progs/v_light.mdl";
+		break;
+	}
+	case IT_SUIT:
+	{
+		self.weaponmodel = "progs/v_shield.mdl";
+		break;
+	}
 	default:
 	{
 		self.weaponmodel = "";
@@ -126,6 +112,11 @@ void() W_SetWeaponModel =
 	}
 	}
 	self.weaponframe = 0;
+	self.effects &= ~EF_DIMLIGHT;
+
+	// fixme: this is probably a bad place for this
+	self.flags &= ~FL_POWERATTACK;
+	self.touch = nullptr;
 }
 
 void(float weap) W_SetWeapon =
@@ -140,18 +131,60 @@ void(float weap) W_SetWeapon =
 		W_SetWeaponModel (); // get out of any weapon firing states
 
 	if (self.weapon != 0)
-		self.attack_finished = max (self.attack_finished, time) + 0.7;
+		SUB_AttackFinished (0.7);
 }
 
-void() W_Attack =
+float() W_SelectBestWeapon =
 {
+	float weap;
+
+	if ((self.items & IT_SUIT))
+	{
+		W_SetWeapon (IT_SUIT);
+		return true;
+	}
+
+	for (weap = IT_LIGHTNING; weap >= IT_SHOTGUN; weap /= 2)
+		if ((self.items & weap))
+		{
+			W_SetWeapon (weap);
+			return true;
+		}
+
+	if (!IsRoundRunning ())
+		W_SetWeapon (IT_AXE);
+	else
+		W_SetWeapon (self.items & IT_AXE);
+
+	return false;
+}
+
+static void() W_Attack =
+{
+	if (self.attack_finished == 0 || self.attack_finished > time)
+		return;
+
+	self.flags &= ~FL_ATTACKRELEASED;
+
 	makevectors (self.v_angle);
+
+	self.weaponframe = 0;
 
 	switch (self.weapon)
 	{
 	case IT_AXE:
 	{
 		W_SwingAxe ();
+		break;
+	}
+	case IT_ROCKET_LAUNCHER:
+	{
+		W_FireRocket ();
+		break;
+	}
+	case IT_LIGHTNING:
+	{
+		W_StartLightning ();
 		break;
 	}
 	default:
@@ -163,12 +196,41 @@ void() W_Attack =
 
 void() W_WeaponFrame =
 {
-	if (time < self.attack_finished)
-		return;
+	if ((self.flags & FL_POWERATTACKFRAME))
+	{
+		if ((self.flags & FL_POWERATTACK))
+			self.flags &= ~FL_ONGROUND;
+
+		self.flags &= ~FL_POWERATTACKFRAME;
+	}
 
 	// check for attack
 	if (self.button0)
 		W_Attack ();
+	else
+		self.flags |= FL_ATTACKRELEASED;
 }
 
 void() SuperDamageSound = {}
+
+void(entity client, float set) RemoveWeapons =
+{
+	entity oldself;
+
+	client.items &= ~(IT_WEAPONS | IT_AMMO);
+	client.ammo_shells = 0;
+	client.ammo_nails = 0;
+	client.ammo_rockets = 0;
+	client.ammo_cells = 0;
+	client.effects &= ~EF_DIMLIGHT;
+
+	if (set)
+	{
+		oldself = self;
+		self = client;
+
+		W_SelectBestWeapon ();
+
+		self = oldself;
+	}
+}

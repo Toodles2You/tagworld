@@ -1,8 +1,9 @@
 /*  Copyright (C) 1996-2022 id Software LLC
+    Copyright (C) 2025-2026 Justin Keller
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
-    the Free Software Foundation; either version 2 of the License, or
+    the Free Software Foundation; either version 3 of the License, or
     (at your option) any later version.
 
     This program is distributed in the hope that it will be useful,
@@ -14,25 +15,19 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
-    See file, 'COPYING', for details.
+    See file, 'docs/gpl-3.0.txt', for details.
 */
 
-#define TAG_COLOR_ANY -1
-
 #define TAG_TEAM_IT 1
-#define TAG_COLOR_IT_TOP 0
-#define TAG_COLOR_IT_BOTTOM 0
-
 #define TAG_TEAM_NOT 0
-#define TAG_COLOR_NOT_TOP 1
-#define TAG_COLOR_NOT_BOTTOM 6
 
-#define TAG_PARTICLE_COLOR 0
+#define TAG_PARTICLE_COLOR 52
 
 #define TAG_ROUND_TIME 300
 #define TAG_WAIT_TIME 10
 #define TAG_PREROUND_TIME 5
 #define TAG_SPEED_TIME 30
+#define TAG_AIM_TIME 30
 #define TAG_TRANSFER_BUFF_TIME 5
 #define TAG_TRANSFER_NERF_TIME 2
 
@@ -44,21 +39,47 @@ float tag_check_time;
 .float tag_save;
 .float tag_epoch;
 
-#if 0
-.float atopcolor, abottomcolor;
-#endif
+.float net_time;
+
+// fixme: indeed! this is a hack
+static nosave float tag_beginning;
+static nosave float prev_round_time;
+static nosave float powerup_time;
+static nosave float prev_powerup_time;
+
+float() IsRoundBeginning =
+{
+	if (intermission_running || gameover)
+		return false;
+	if (round_time - time <= TAG_ROUND_TIME)
+		return false;
+	return true;
+}
+
+float() IsRoundRunning =
+{
+	if (intermission_running || gameover)
+		return false;
+	if (round_time <= 0)
+		return false;
+	return true;
+}
+
+float() IsRoundOver =
+{
+	if (intermission_running || gameover)
+		return true;
+	return false;
+}
 
 float(entity client) IsPlayerTagged =
 {
-	return (client.items & IT_AXE) != 0;
+	return (client.flags & FL_CLIENT) != 0 && (client.items & IT_AXE) != 0;
 }
 
 void(entity client, float amount) ModifyTagTime =
 {
 	float save;
-
-	if (amount == 0)
-		return;
 
 	save = client.tag_save;
 	if (IsPlayerTagged (client))
@@ -108,19 +129,6 @@ static float() GetTaggedPlayerCount =
 	return count;
 }
 
-static void() UpdateFrags =
-{
-	entity ent;
-
-	for (ent = nextent (world); ent != world; ent = nextent (ent))
-	{
-		if (!(ent.flags & FL_CLIENT))
-			continue;
-
-		ent.frags = -rint (ent.tag_time);
-	}
-}
-
 void(entity client, float late) ResetTagStats =
 {
 	client.tag_time = 0;
@@ -130,6 +138,8 @@ void(entity client, float late) ResetTagStats =
 	else
 		client.tag_save = 0;
 	client.tag_epoch = 0;
+	client.armorvalue = 0;
+	client.currentammo = 0;
 	client.frags = 0;
 }
 
@@ -157,7 +167,15 @@ static void() TagStart =
 	for (ent = nextent (world); ent != world; ent = nextent (ent))
 	{
 		if (!(ent.flags & FL_CLIENT))
+		{
+			// clean up projectiles
+			// todo: make this more robust
+			if (ent.classname == "missile" || ent.classname == "chaos")
+				remove (ent);
 			continue;
+		}
+
+		SetPlayerTagged (ent, false, world);
 
 		ent.solid = SOLID_NOT;
 	}
@@ -167,29 +185,33 @@ static void() TagStart =
 		if (!(ent.flags & FL_CLIENT))
 			continue;
 
-		ResetTagStats (ent, FALSE);
+		ResetTagStats (ent, false);
 
 		oldself = self;
 		self = ent;
 
-		respawn ();
+		ClientSpawn ();
 
 		self = oldself;
 	}
 
 	tag_check_time = time + TAG_PREROUND_TIME;
 
-	// allow any dormant items to respawn
-	RegenerateDormantItems ();
+	ClientFeedbackAll ("feedback/prepare.wav");
+	tag_beginning = 1;
+	prev_round_time = -1;
+	powerup_time = 0;
+	prev_powerup_time = -1;
+
+	// respawn any items that are dependent on players being tagged
+	RespawnItems ();
 }
 
 void() RequestTagStart =
 {
-	if (wait_time > time)
+	if (!cheats && wait_time > time)
 		return;
-	if (round_time > 0)
-		return;
-	if (intermission_running || gameover)
+	if (IsRoundRunning () || IsRoundOver ())
 		return;
 	// todo: voting system
 	TagStart ();
@@ -197,43 +219,57 @@ void() RequestTagStart =
 
 void() RequestTagEnd =
 {
+	if (cheats)
+	{
+		NextLevel (!IsRoundOver ());
+		return;
+	}
 	if (wait_time > time)
 		return;
-	if (round_time > 0)
-		return;
-	if (intermission_running || gameover)
+	if (IsRoundRunning () || IsRoundOver ())
 		return;
 	// todo: voting system
-	NextLevel (FALSE);
+	NextLevel (false);
 }
 
-void() TagPrecache =
+void() InitTag =
 {
+	precache_sound ("misc/null.wav");
+	precache_sound ("feedback/it.wav");
+	precache_sound ("feedback/enemyit.wav");
+	precache_sound ("feedback/prepare.wav");
+	precache_sound ("feedback/ten.wav");
+	precache_sound ("feedback/nine.wav");
+	precache_sound ("feedback/eight.wav");
+	precache_sound ("feedback/seven.wav");
+	precache_sound ("feedback/six.wav");
+	precache_sound ("feedback/five.wav");
+	precache_sound ("feedback/four.wav");
+	precache_sound ("feedback/three.wav");
+	precache_sound ("feedback/two.wav");
+	precache_sound ("feedback/one.wav");
+	precache_sound ("feedback/fight.wav");
+	precache_sound ("feedback/minute1.wav");
+	precache_sound ("feedback/second30.wav");
+	precache_sound ("feedback/second10.wav");
+	precache_sound ("feedback/powerups.wav");
+
+	round_time = -1;
 	wait_time = time + TAG_WAIT_TIME;
 }
 
 void() QueueTagCheck =
 {
-	if (intermission_running || gameover)
-		return;
-
-	if (round_time <= 0)
-		return;
-
 	if (tag_check_time != 0)
 		return;
-
-	tag_check_time = time + 2;
+	if (!IsRoundRunning () || IsRoundOver ())
+		return;
+	tag_check_time = time;
 }
 
-static void(entity client, float changing, float tm, float top, float bottom) CheckPlayerAlliance =
+static void(entity client, float changing, float tm) CheckPlayerAlliance =
 {
 	float team;
-#if 0
-	float topcolor, bottomcolor;
-#endif
-
-	client.skin = tm;
 
 	team = stof (infokey (client, "team"));
 
@@ -244,49 +280,6 @@ static void(entity client, float changing, float tm, float top, float bottom) Ch
 		stuffcmd (client, ftos (tm));
 		stuffcmd (client, "\n");
 	}
-
-#if 0
-	topcolor = stof (infokey (client, "topcolor"));
-	bottomcolor = stof (infokey (client, "bottomcolor"));
-
-	if (top == TAG_COLOR_ANY)
-	{
-		if (changing)
-		{
-			// use cached colors
-			topcolor = self.atopcolor;
-			bottomcolor = self.abottomcolor;
-		}
-
-		// ensure the player isn't trying to use tagged colors
-
-		if (topcolor == TAG_COLOR_IT_TOP)
-			top = TAG_COLOR_NOT_TOP;
-		else
-			top = topcolor;
-
-		if (bottomcolor == TAG_COLOR_IT_BOTTOM)
-			bottom = TAG_COLOR_NOT_BOTTOM;
-		else
-			bottom = bottomcolor;
-	}
-
-	if (topcolor == top && bottomcolor == bottom)
-		return;
-
-	if (!changing)
-	{
-		// cache colors
-		self.atopcolor = topcolor;
-		self.abottomcolor = bottomcolor;
-	}
-
-	stuffcmd (client, "color ");
-	stuffcmd (client, ftos (top));
-	stuffcmd (client, " ");
-	stuffcmd (client, ftos (bottom));
-	stuffcmd (client, "\n");
-#endif
 }
 
 static void(entity client, float tagged, entity attacker) SetPlayerTagged =
@@ -312,9 +305,10 @@ static void(entity client, float tagged, entity attacker) SetPlayerTagged =
 
 		client.items |= IT_AXE;
 
-		RemovePowerups (client, FALSE);
+		RemovePowerups (client, false);
+		RemoveWeapons (client, false);
 
-		CheckPlayerAlliance (client, TRUE, TAG_TEAM_IT, TAG_COLOR_IT_TOP, TAG_COLOR_IT_BOTTOM);
+		CheckPlayerAlliance (client, true, TAG_TEAM_IT);
 
 		client.air_finished = time;
 		client.swim_flag = time;
@@ -323,28 +317,39 @@ static void(entity client, float tagged, entity attacker) SetPlayerTagged =
 		oldself = self;
 		self = client;
 
-		W_SetWeapon (IT_AXE);
+		W_SelectBestWeapon ();
 
 		if (self.th_pain)
 		{
-			self.axhitme = TRUE;
+			self.axhitme = true;
 			self.pain_finished = time;
 			self.th_pain (attacker, 0);
-			self.axhitme = FALSE;
+			self.axhitme = false;
 		}
 
 		self = oldself;
 
-		centerprint (client, "\sTag!\n""You're It!");
+		ClientCenterPrint (client, "\sTag!\n""You're It!");
+
+		if (tag_beginning == 2)
+		{
+			tag_beginning = 0;
+			ClientFeedbackAllButOne ("feedback/fight.wav", client, "feedback/it.wav");
+		}
+		else
+			ClientFeedbackAllButOne ("feedback/enemyit.wav", client, "feedback/it.wav");
+
+		// allow any dormant power-ups to respawn
+		RegenerateDormantPowerups ();
 	}
 	else
 	{
 		// save the added time
-		client.tag_save += time - client.tag_epoch;
+		ModifyTagTime (client, 0);
 
 		client.items &= ~IT_AXE;
 
-		CheckPlayerAlliance (client, TRUE, TAG_TEAM_NOT, TAG_COLOR_ANY, TAG_COLOR_ANY);
+		CheckPlayerAlliance (client, true, TAG_TEAM_NOT);
 
 		if (!client.solid)
 			return;
@@ -357,46 +362,46 @@ static void(entity client, float tagged, entity attacker) SetPlayerTagged =
 		oldself = self;
 		self = client;
 
-		W_SetWeapon (0);
+		W_SelectBestWeapon ();
 
 		self = oldself;
 
-		centerprint (client, "You are no longer It!");
+		if (attacker != world)
+			ClientCenterPrint (client, "You are no longer It!");
+		else
+			ClientCenterPrint (client, "");
 	}
 }
 
 void() TagPlayer =
 {
-	SetPlayerTagged (self, TRUE, world);
+	SetPlayerTagged (self, true, world);
 }
 
 void() UntagPlayer =
 {
-	SetPlayerTagged (self, FALSE, world);
+	SetPlayerTagged (self, false, world);
 }
 
 float(entity to, entity from) TransferTag =
 {
 	if (!(to.flags & FL_CLIENT) || !(from.flags & FL_CLIENT))
-		return FALSE;
+		return false;
 
 	if (!to.solid)
-		return FALSE;
+		return false;
 
 	if (to.health <= 0)
-		return FALSE;
+		return false;
 
 	// don't transfer if the player is already tagged
 	if (IsPlayerTagged (to) || !IsPlayerTagged (from))
-		return FALSE;
+		return false;
 
-	SetPlayerTagged (to, TRUE, from);
-	SetPlayerTagged (from, FALSE, world);
+	SetPlayerTagged (to, true, from);
+	SetPlayerTagged (from, false, world);
 
-	// allow any dormant items to respawn
-	RegenerateDormantItems ();
-
-	return TRUE;
+	return true;
 }
 
 static float() TagRandomPlayer =
@@ -421,7 +426,7 @@ static float() TagRandomPlayer =
 	}
 
 	if (count == 0)
-		return FALSE; // no players to tag
+		return false; // no players to tag
 
 	count = randomi (0, count - 1);
 
@@ -442,20 +447,20 @@ static float() TagRandomPlayer =
 			continue;
 		}
 
-		SetPlayerTagged (ent, TRUE, world);
+		SetPlayerTagged (ent, true, world);
 
-		return TRUE;
+		return true;
 	}
 
-	return FALSE;
+	return false;
 }
 
 static void() TagEnd =
 {
-	entity ent, client;
+	entity oldself, client;
 	float best;
 
-	round_time = -1;
+	round_time = -2;
 	wait_time = 0;
 	tag_check_time = 0;
 
@@ -465,17 +470,25 @@ static void() TagEnd =
 	client = world;
 	best = 86400;
 
-	for (ent = nextent (world); ent != world; ent = nextent (ent))
+	oldself = self;
+
+	for (self = nextent (world); self != world; self = nextent (self))
 	{
-		if (!(ent.flags & FL_CLIENT))
+		if (!(self.flags & FL_CLIENT))
 			continue;
 
-		if (ent.tag_time < best)
+		SetPlayerTagged (self, false, world);
+
+		if (self.tag_time < best)
 		{
-			client = ent;
-			best = ent.tag_time;
+			client = self;
+			best = self.tag_time;
 		}
+
+		ClientUpdateStats ();
 	}
+
+	self = oldself;
 
 	if (client)
 		bprint (PRINT_HIGH, client.netname);
@@ -490,23 +503,97 @@ static void() TagEnd =
 			continue;
 
 		if (ent == client)
-			centerprint (ent, "\sYou win!");
+			ClientCenterPrint (ent, "\sYou win!");
 		else
-			centerprint (ent, "You lose...");
+			ClientCenterPrint (ent, "You lose...");
 	}
 #endif
 
-	UpdateFrags ();
+	NextLevel (true);
+}
 
-	NextLevel (TRUE);
+void(float t) AnnouncePowerups =
+{
+	if (powerup_time && (powerup_time <= t || t < time + 10))
+		return;
+#if 0
+	dprint ("Announcing powerup wave in ");
+	dprint (ftos (t - time - 5));
+	dprint (" seconds\n");
+#endif
+	powerup_time = t;
+	prev_powerup_time = -1;
+}
+
+static void() UpdateAnnouncerPowerups =
+{
+	float new_powerup_time;
+
+	new_powerup_time = ceil (powerup_time - time);
+
+	if (powerup_time <= time)
+		powerup_time = 0;
+
+	if (prev_powerup_time == new_powerup_time)
+		return;
+	prev_powerup_time = new_powerup_time;
+
+	switch (new_powerup_time)
+	{
+	case 5: ClientFeedbackAll ("feedback/powerups.wav"); break;
+	case 3: ClientFeedbackAll ("feedback/three.wav"); break;
+	case 2: ClientFeedbackAll ("feedback/two.wav"); break;
+	case 1: ClientFeedbackAll ("feedback/one.wav"); break;
+	}
+}
+
+static void() UpdateAnnouncer =
+{
+	float new_round_time;
+
+	// todo: do this on the client
+
+	if (powerup_time && powerup_time <= time + 5)
+	{
+		if (round_time - time >= 15)
+			UpdateAnnouncerPowerups ();
+
+		if (powerup_time <= time)
+			powerup_time = 0;
+	}
+
+	new_round_time = ceil (round_time - time);
+
+	if (prev_round_time == new_round_time)
+		return;
+	prev_round_time = new_round_time;
+
+	switch (new_round_time)
+	{
+	case 60: ClientFeedbackAll ("feedback/minute1.wav"); break;
+	case 30: ClientFeedbackAll ("feedback/second30.wav"); break;
+	case 10: ClientFeedbackAll ("feedback/second10.wav"); break;
+	case 5: ClientFeedbackAll ("feedback/five.wav"); break;
+	case 4: ClientFeedbackAll ("feedback/four.wav"); break;
+	case 303:
+	case 3: ClientFeedbackAll ("feedback/three.wav"); break;
+	case 302:
+	case 2: ClientFeedbackAll ("feedback/two.wav"); break;
+	case 301:
+	case 1: ClientFeedbackAll ("feedback/one.wav"); break;
+	}
 }
 
 void() TagThink =
 {
-	if (intermission_running || gameover)
+	if (wait_time > time)
+		return;
+	if (!IsRoundRunning () || IsRoundOver ())
 		return;
 
-	if (round_time > 0 && round_time <= time)
+	UpdateAnnouncer ();
+
+	if (round_time <= time)
 	{
 		TagEnd ();
 		return;
@@ -516,34 +603,83 @@ void() TagThink =
 	{
 		tag_check_time = 0;
 
+		// hmm..
+		if (tag_beginning == 1)
+			tag_beginning = 2;
+
 		if (GetTaggedPlayerCount () == 0)
-		{
 			TagRandomPlayer ();
 
-			// allow any dormant items to respawn
-			RegenerateDormantItems ();
+		if (tag_beginning != 0)
+		{
+			// hmm...
+			tag_beginning = 0;
+			ClientFeedbackAll ("feedback/fight.wav");
 		}
 	}
 
-	UpdateFrags ();
+	ClientUpdateStatsAll ();
+}
+
+void() TagSpawn =
+{
+	if (IsRoundOver ())
+		return;
+
+	self.tag_epoch = time;
+
+	if (!IsRoundRunning ())
+	{
+		W_SetWeapon (IT_AXE);
+		return;
+	}
+
+	QueueTagCheck ();
+	CheckTagPauseTime (self);
+}
+
+static void() CheckTrail =
+{
+	vector org, vel;
+
+	if (!(extensions & EXT_PARTICLE) || self.show_hostile > time)
+		return;
+
+	self.show_hostile = time + 0.05;
+
+	vel = self.velocity;
+	vel_z = 0;
+
+	if (vlen (vel) >= 240)
+	{
+		org_x = random (-self.size_x, self.size_x);
+		org_y = random (-self.size_x, self.size_x);
+		org_z = random (-self.size_x, self.size_x);
+		org = self.origin + (self.mins + self.maxs) * 0.5 + org * 0.25;
+		org -= vel * 0.025;
+
+		// emit stink particles
+		particle (org, normalize (vel), TAG_PARTICLE_COLOR + rint (random () * 11), 10);
+	}
 }
 
 void() CheckTag =
 {
 	float air_time, swim_time;
-	vector org, vel;
 
 	if (IsPlayerTagged (self))
-		CheckPlayerAlliance (self, FALSE, TAG_TEAM_IT, TAG_COLOR_IT_TOP, TAG_COLOR_IT_BOTTOM);
+		CheckPlayerAlliance (self, false, TAG_TEAM_IT);
 	else
-		CheckPlayerAlliance (self, FALSE, TAG_TEAM_NOT, TAG_COLOR_ANY, TAG_COLOR_ANY);
-
-	if (intermission_running || gameover)
-		return;
+		CheckPlayerAlliance (self, false, TAG_TEAM_NOT);
 
 	// update the tag time
 	self.tag_time = self.tag_save;
+	// add in the new time
+	if (IsPlayerTagged (self))
+		self.tag_time += time - self.tag_epoch;
 
+	if (IsRoundOver ())
+		return;
 	if (self.health <= 0)
 		return;
 
@@ -568,32 +704,15 @@ void() CheckTag =
 		return;
 	}
 
-	// add in the new time
-	self.tag_time += time - self.tag_epoch;
-
 	air_time = time - self.air_finished;
 
 	// increase max speed if tagged for long enough
 	if (air_time >= TAG_SPEED_TIME)
 		self.maxspeed *= 1.2;
 
-	if ((extensions & 2) && self.show_hostile <= time)
-	{
-		self.show_hostile = time + 0.1;
+	// make it easier to tag others if tagged for long enough
+	if (air_time >= TAG_AIM_TIME)
+		self.flags |= FL_AIM;
 
-		vel = self.velocity;
-		vel_z = 0;
-
-		if (vlen (vel) >= 240)
-		{
-			org_x = random (self.mins_x, self.maxs_x);
-			org_y = random (self.mins_y, self.maxs_y);
-			org_z = random (self.mins_z, 8);
-			org = self.origin + org * 0.5;
-			org -= vel * 0.025;
-
-			// emit stink particles
-			particle (org, '0 0 1', TAG_PARTICLE_COLOR, 20);
-		}
-	}
+	CheckTrail ();
 }

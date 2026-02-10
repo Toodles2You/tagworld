@@ -6,14 +6,45 @@
 // to keep complexity low.
 //
 
-#define printf(x, ...) print (sprintf (x, __VA_ARGS__))
-#define dprintf(x, ...) dprint (sprintf (x, __VA_ARGS__))
 
-const float IE_PASTE = 8;
+#ifdef MENU
+#define IE_PASTE 8
 
+#define printf(x, ...) print(sprintf(x, __VA_ARGS__))
+#define dprintf(x, ...) dprint(sprintf(x, __VA_ARGS__))
 
+#endif
 float _sui_draw_initialized;
 
+
+const float SUI_SOUND_NAVIGATE = 1;
+const float SUI_SOUND_ENTER = 2;
+const float SUI_SOUND_CLICK = 3;
+
+float _sui_sound, _sui_suppress_sound;
+
+void(float sound) sui_queue_sound =
+{
+	if (_sui_suppress_sound) return;
+	_sui_sound = sound;
+	_sui_suppress_sound = true; // suppress sounds for two frames
+};
+
+void() sui_flush_sound =
+{
+	if (_sui_sound)
+	{
+		switch (_sui_sound)
+		{
+		case SUI_SOUND_NAVIGATE: localsound("misc/menu1.wav", CHAN_MENU); break;
+		case SUI_SOUND_ENTER:	 localsound("misc/menu2.wav", CHAN_MENU); break;
+		case SUI_SOUND_CLICK:	 localsound("misc/menu3.wav", CHAN_MENU); break;
+		}
+		_sui_sound = 0;
+	}
+	else if (_sui_suppress_sound)
+		_sui_suppress_sound = false;
+};
 
 // framing
 
@@ -26,16 +57,13 @@ struct _frame_t {
 	vector size;
 	vector align;
 };
-#define MAX_FRAMES 64
+const float MAX_FRAMES = 64;
 _frame_t _frames[MAX_FRAMES];
 float _frame_index;
 
-enum
-{
-	SUI_ALIGN_START,
-	SUI_ALIGN_CENTER,
-	SUI_ALIGN_END,
-};
+const float SUI_ALIGN_START = 0;
+const float SUI_ALIGN_CENTER = 1;
+const float SUI_ALIGN_END = 2;
 
 void() sui_reset_align =
 {
@@ -124,7 +152,7 @@ void() sui_clip_to_frame =
 {
 	vector pos = _frames[_frame_index].pos;
 	vector size = _frames[_frame_index].size;
-	_sui_is_clipping = TRUE;
+	_sui_is_clipping = true;
 	_sui_clip_area_mins = pos;
 	_sui_clip_area_maxs = pos + size;
 	drawsetcliparea(pos.x, pos.y, size.x, size.y);
@@ -132,7 +160,7 @@ void() sui_clip_to_frame =
 
 void() sui_reset_clip =
 {
-	_sui_is_clipping = FALSE;
+	_sui_is_clipping = false;
 	drawresetcliparea();
 };
 
@@ -148,7 +176,9 @@ void(vector pos, vector size) sui_push_frame =
 	_frame_index += 1;
 	if (_frame_index >= MAX_FRAMES)
 	{
-		printf("^3sui warning: amount of frames = %.0f exceeds MAX_FRAMES = %.0f, consider increasing MAX_FRAMES\n", _frame_index, MAX_FRAMES);
+#if 0
+		dprintf("^3sui warning: amount of frames = %.0f exceeds MAX_FRAMES = %.0f, consider increasing MAX_FRAMES\n", _frame_index, MAX_FRAMES);
+#endif
 		return;
 	}
 	
@@ -187,7 +217,7 @@ struct _action_element_t {
 	float kb_nav_disabled;
 	void(float index, vector click_ratios) action;
 };
-#define MAX_ACTION_ELEMENTS 256
+const float MAX_ACTION_ELEMENTS = 256;
 _action_element_t _action_elements[MAX_ACTION_ELEMENTS];
 float _action_elements_index;
 
@@ -198,9 +228,9 @@ float _cursor_mouse_activate_accum;
 // TODO better naming
 float(vector point, vector min, vector max) is_2dpoint_in_bounds =
 {
-	if (point_x <= min_x || point_y <= min_y) return FALSE;
-	if (point_x > max_x || point_y > max_y) return FALSE;
-	return TRUE;
+	if (point_x <= min_x || point_y <= min_y) return false;
+	if (point_x > max_x || point_y > max_y) return false;
+	return true;
 };
 
 // TODO better naming
@@ -211,14 +241,16 @@ float(vector point, vector pos, vector size) is_2dpoint_in_bbox =
 
 void() _action_element_count_sanity =
 {
+#if 0
 	if (_action_elements_index > MAX_ACTION_ELEMENTS)
 	{
 		// let the user know if they're hitting the bounds
-		printf("^3sui warning: amount of action elements = %.0f exceeds MAX_ACTION_ELEMENTS = %.0f, consider increasing MAX_ACTION_ELEMENTS\n", _action_elements_index, MAX_ACTION_ELEMENTS);
+		dprintf("^3sui warning: amount of action elements = %.0f exceeds MAX_ACTION_ELEMENTS = %.0f, consider increasing MAX_ACTION_ELEMENTS\n", _action_elements_index, MAX_ACTION_ELEMENTS);
 	}
+#endif
 };
 
-#define MAX_MOUSE_ACTIONS 16
+const float MAX_MOUSE_ACTIONS = 16;
 string _hover_actions[MAX_MOUSE_ACTIONS];
 string _click_actions[MAX_MOUSE_ACTIONS];
 string _hold_actions[MAX_MOUSE_ACTIONS];
@@ -240,7 +272,7 @@ void() sui_reset_actions =
 	_hold_action_count = 0;
 	_release_action_count = 0;
 	_last_clicked_action_count = 0;
-	_holding_click = FALSE;
+	_holding_click = false;
 };
 
 // Per frame reset?
@@ -248,7 +280,7 @@ void() sui_reset_click =
 {
 	_hold_action_count = 0;
 	_click_action_count = 0;
-	_holding_click = FALSE;
+	_holding_click = false;
 };
 
 float() sui_click_held = { return _holding_click; };
@@ -345,31 +377,36 @@ float(float num) mouse_action_sanity =
 {
 	if (num >= MAX_MOUSE_ACTIONS)
 	{
-		printf("^3sui warning: you have exceeded the amount of overlapping action elements with %.0f, MAX_MOUSE_ACTIONS = %.0f\n", num, MAX_MOUSE_ACTIONS);
-		return TRUE;
+#if 0
+		dprintf("^3sui warning: you have exceeded the amount of overlapping action elements with %.0f, MAX_MOUSE_ACTIONS = %.0f\n", num, MAX_MOUSE_ACTIONS);
+#endif
+		return true;
 	}
-	return FALSE;
+	return false;
 };
 
 void() activate_mouse_cursor =
 {
-	_cursor_is_mouse_active = TRUE;
+	_cursor_is_mouse_active = true;
 	_cursor_mouse_activate_accum = 0;
 };
 
 void() deactivate_mouse_cursor =
 {
-	_cursor_is_mouse_active = FALSE;
+	_cursor_is_mouse_active = false;
 	_cursor_mouse_activate_accum = 0;
 };
 
 // mouse move, mostly just update hovers
 
-void(vector pos, float is_mouse = TRUE) _sui_mouse_move =
+void(vector pos, float is_mouse = true) _sui_mouse_move =
 {
 	vector old_pos = _cursor_position;
 	_cursor_position = pos;
 	_action_element_count_sanity();
+
+	float old_hover_action_count = _hover_action_count;
+	string old_hover_action = _hover_actions[_hover_action_count];
 	
 	// Reset hover, it'll be back to what it used to be before draw gets called if mouse is still on same element
 	_hover_action_count = 0;
@@ -378,7 +415,9 @@ void(vector pos, float is_mouse = TRUE) _sui_mouse_move =
 	{
 		if (!_cursor_is_mouse_active)
 		{
+#if 0
 			dprintf("mouse moved to %v\n", pos);
+#endif
 			_cursor_mouse_activate_accum += vlen(pos - old_pos);
 			if (_cursor_mouse_activate_accum > 10)
 				activate_mouse_cursor();
@@ -398,11 +437,15 @@ void(vector pos, float is_mouse = TRUE) _sui_mouse_move =
 			_hover_action_count += 1;
 		}
 	}
+
+	if (_hover_action_count != 0)
+		if (old_hover_action_count == 0 || _hover_actions[_hover_action_count] != old_hover_action)
+			sui_queue_sound(SUI_SOUND_NAVIGATE);
 };
 
 // JERK ALERT: hard to pass input params for it without them just being the globals
 // ... so it just straight up uses the globals... optimization
-float(float is_mouse = TRUE) _sui_mouse1_down =
+float(float is_mouse = true) _sui_mouse1_down =
 {
 	if (is_mouse)
 		activate_mouse_cursor();
@@ -413,20 +456,20 @@ float(float is_mouse = TRUE) _sui_mouse1_down =
 	for (int i = 0; i < _hover_action_count; i++)
 		_hold_actions[i] = _hover_actions[i];
 	_hold_action_count = _hover_action_count;
-	_holding_click = TRUE;
+	_holding_click = true;
 	_last_clicked_action_count = 0;
 
 	for (int i = 0; i < _action_elements_index; i++)
 	{
 		if (is_2dpoint_in_bbox(_cursor_position, _action_elements[i].pos, _action_elements[i].size))
 		{
-			return TRUE;
+			return true;
 		}
 	}
-	return FALSE;
+	return false;
 };
 
-float(float is_mouse = TRUE) _sui_mouse1_up =
+float(float is_mouse = true) _sui_mouse1_up =
 {
 	if (is_mouse)
 		activate_mouse_cursor();
@@ -467,24 +510,21 @@ float(float is_mouse = TRUE) _sui_mouse1_up =
 
 	_release_action_count = _hold_action_count;
 	_hold_action_count = 0;
-	_holding_click = FALSE;
+	_holding_click = false;
 
 	if (_release_action_count > 0)
-		return TRUE;
+		return true;
 
-	return FALSE;
+	return false;
 };
 
 vector _sui_kb_move_dir;
 float _sui_hijacked_dirs;
 string _sui_default_kb_focus;
-enumflags
-{
-	KB_DIR_UP,
-	KB_DIR_DOWN,
-	KB_DIR_LEFT,
-	KB_DIR_RIGHT,
-};
+const float KB_DIR_UP = 1;
+const float KB_DIR_DOWN = 2;
+const float KB_DIR_LEFT = 4;
+const float KB_DIR_RIGHT = 8;
 
 void(float kb_dir) sui_hijack_kb_nav =
 {
@@ -520,7 +560,7 @@ void() _retarget_kb_cursor =
 	{
 		if (_action_elements[i].id == target)
 		{
-			_sui_mouse_move(_action_elements[i].pos + _action_elements[i].size * 0.5, FALSE);
+			_sui_mouse_move(_action_elements[i].pos + _action_elements[i].size * 0.5, false);
 			return;
 		}
 		if (_action_elements[i].id == _sui_default_kb_focus)
@@ -528,7 +568,7 @@ void() _retarget_kb_cursor =
 			default_pos = _action_elements[i].pos + _action_elements[i].size * 0.5;
 		}
 	}
-	_sui_mouse_move(default_pos, FALSE);
+	_sui_mouse_move(default_pos, false);
 }
 
 void(vector dir) _cursor_kb_move =
@@ -589,16 +629,19 @@ void(vector dir) _cursor_kb_move =
 
 	if (best_score > 0)
 	{
-		_sui_mouse_move(best_pos, FALSE);	
+		sui_queue_sound(SUI_SOUND_NAVIGATE);
+		_sui_mouse_move(best_pos, false);	
 	}
 }
 
-void(vector pos, vector size, string id, void(float index, vector click_ratios) action, float is_kb_nav_disabled = FALSE) sui_action_element =
+void(vector pos, vector size, string id, void(float index, vector click_ratios) action, float is_kb_nav_disabled = false) sui_action_element =
 {
+#if 0
 	if (!_sui_draw_initialized) 
 	{
-		print("^1sui error: adding sui elements before sui_pre_draw!\n^1  Always do your sui menus between sui_pre_draw and sui_draw!\n");
+		dprint("^1sui error: adding sui elements before sui_pre_draw!\n^1  Always do your sui menus between sui_pre_draw and sui_draw!\n");
 	}
+#endif
 	if (_action_elements_index >= MAX_ACTION_ELEMENTS)
 	{
 		// Silently fail here, sui will let us know another way, increase the count
@@ -640,7 +683,7 @@ struct _input_t {
 	float char;
 	float scan;
 };
-#define MAX_INPUTS 64
+const float MAX_INPUTS = 64;
 
 _input_t _input_buffer[MAX_INPUTS];
 float _input_index;
@@ -650,13 +693,13 @@ float _input_length;
 // probably good to use it like while (sui_get_input(char, scan)) { ... };
 float(__inout float char, __inout float scan) sui_get_input =
 {
-	if (_input_index >= _input_length) return FALSE;
+	if (_input_index >= _input_length) return false;
 	
 	char = _input_buffer[_input_index].char;
 	scan = _input_buffer[_input_index].scan;
 	_input_index++;
 	
-	return TRUE;
+	return true;
 };
 
 // if 2 controls want to read the same input for some reason..
@@ -691,33 +734,35 @@ float(float scan) sui_input_is_confirm =
 {
 	string cmd = getkeybind(scan);
 	if (cmd == "+attack" || scan == K_ENTER || scan == K_GP_A)
-		return TRUE;
-	return FALSE;
+		return true;
+	return false;
 }
 
 float(float scan) sui_input_is_back =
 {
 	string cmd = getkeybind(scan);
 	if (cmd == "togglemenu" || scan == K_ESCAPE || scan == K_BACKSPACE || scan == K_GP_B)
-		return TRUE;
-	return FALSE;
+		return true;
+	return false;
 }
 
 
 float(float char, float scan) _sui_add_input =
 {
-	// TODO check if input was listened, return FALSE if not
+	// TODO check if input was listened, return false if not
 	if (_input_length >= MAX_INPUTS)
 	{
-		printf("^3sui warning: exceeded amount of per frame inputs count MAX_INPUTS = %.0f\n"
+#if 0
+		dprintf("^3sui warning: exceeded amount of per frame inputs count MAX_INPUTS = %.0f\n"
 			"^3 - make sure sui_input_event isn't being called without sui_draw being called in update loop\n"
 			"^3 - consider increasing MAX_INPUTS\n", MAX_INPUTS);
-		return TRUE;
+#endif
+		return true;
 	}
 	_input_buffer[_input_length].char = char;
 	_input_buffer[_input_length].scan = scan;
 	_input_length += 1;
-	return TRUE;
+	return true;
 };
 
 
@@ -732,9 +777,9 @@ float(float keycode) sui_listen_scan =
 	for (float i = 0; i < _input_length; i++)
 	{
 		if (_input_buffer[i].scan == keycode)
-			return TRUE;
+			return true;
 	}
-	return FALSE;
+	return false;
 };
 
 float(string command) sui_listen_command =
@@ -748,10 +793,10 @@ float(string command) sui_listen_command =
 		for (int j = 0; j < _input_length; j++)
 		{
 			if (_input_buffer[j].scan == keycode)
-			return TRUE;
+			return true;
 		}
 	}
-	return FALSE;
+	return false;
 };
 
 float() sui_listen_up = 
@@ -811,21 +856,21 @@ void() sui_menu_nav =
 
 float(float scanx, float chary) sui_block_all =
 {
-	return TRUE;
+	return true;
 }
 
 float(float scanx, float chary) sui_block_none =
 {
-	return FALSE;
+	return false;
 }
 
 float(float scanx, float chary) sui_block_menu_navigation =
 {
 	vector movedirs = sui_input_dir(scanx);
-	if (movedirs != '0 0 0') return TRUE;
-	if (sui_input_is_confirm) return TRUE;
-	if (sui_input_is_back) return TRUE;
-	return FALSE;
+	if (movedirs != '0 0 0') return true;
+	if (sui_input_is_confirm) return true;
+	if (sui_input_is_back) return true;
+	return false;
 }
 
 float(float scanx, float chary) sui_block_listened =
@@ -834,10 +879,10 @@ float(float scanx, float chary) sui_block_listened =
 	{
 		if (_scan_listens[i] == scanx)
 		{
-			return TRUE;
+			return true;
 		}
 	}
-	return FALSE;
+	return false;
 }
 
 // all text that was input between last and current frame
@@ -929,6 +974,8 @@ void(float scan, string command) _sui_do_keybind =
 		_sui_binding_command_name = "";
 		return;
 	}
+	if (scan >= K_F1 && scan <= K_F12)
+		return;
 	string keyname = keynumtostring(scan);
 	_sui_unbind(command);
 	localcmd(sprintf("bind %s %s\n", keyname, command));
@@ -952,12 +999,12 @@ var float(float scanx, float chary) sui_block_input_fn = sui_block_listened;
 // Sets all the internal sui action stuff, call it in CSQC_InputEvent
 float(float evtype, float scanx, float chary, float devid) sui_input_event =
 {
-	float mouse_hit = FALSE;
+	float mouse_hit = false;
 	switch (evtype)
 	{
 	case IE_MOUSEABS:
-		_sui_mouse_move([scanx, chary], TRUE);
-		return TRUE;
+		_sui_mouse_move([scanx, chary]);
+		return true;
 		break;
 	case IE_MOUSEDELTA:
 		// Big question mark...
@@ -965,19 +1012,19 @@ float(float evtype, float scanx, float chary, float devid) sui_input_event =
 		// maybe just ignore delta and let user fake mouseabs with their own
 		// delta cursor by passing different params to this func...?
 		// for MVP let's just use mouseabs only
-		return FALSE;
+		return false;
 		break;
 	case IE_KEYDOWN:
 		vector keydir = sui_input_dir(scanx);
 		// We are binding, always swallow
 		if (_sui_binding_command != "")
-			return TRUE;
+			return true;
 		// Swallow only if we hit an action element
 		else if (scanx == K_MOUSE1)
-			mouse_hit = _sui_mouse1_down(TRUE);
+			mouse_hit = _sui_mouse1_down();
 		// Don't return anything from these, use sui_block_input_fn to deal with rest
 		else if (sui_input_is_confirm(scanx))
-			_sui_mouse1_down(FALSE);
+			_sui_mouse1_down(false);
 		else
 			_sui_add_input(chary, scanx);
 		
@@ -987,24 +1034,23 @@ float(float evtype, float scanx, float chary, float devid) sui_input_event =
 		if (_sui_binding_command != "")
 		{
 			_sui_do_keybind(scanx, _sui_binding_command);
-			return TRUE;
+			return true;
 		}
 		else if (scanx == K_MOUSE1)
-			mouse_hit = _sui_mouse1_up(TRUE);
+			mouse_hit = _sui_mouse1_up();
 		else if (sui_input_is_confirm(scanx))
-			_sui_mouse1_up(FALSE);
+			_sui_mouse1_up(false);
 		return mouse_hit || sui_block_input_fn(scanx, chary);
 		break;
 	case IE_PASTE:
 		_sui_add_input(chary, scanx);
-		
 		return TRUE;
 		break;
 	default: 
 		break;
 	}
 	
-	return FALSE;
+	return false;
 };
 
 
@@ -1016,8 +1062,9 @@ void(float width, float height) sui_begin =
 	_scan_listen_count = 0;
 	_sui_hijacked_dirs = 0;
 	_action_elements_index = 0;
-	_sui_draw_initialized = TRUE;
+	_sui_draw_initialized = true;
 	
+	sui_flush_sound();
 	sui_reset_frame();
 	sui_push_frame([0, 0], [width, height]);
 }
@@ -1039,7 +1086,7 @@ void() sui_end =
 		_retarget_kb_cursor();
 	}
 	// Dirty part:
-	_sui_draw_initialized = FALSE;
+	_sui_draw_initialized = false;
 	// reset "once" type actions
 	_click_action_count = 0;
 	_release_action_count = 0;
@@ -1092,7 +1139,7 @@ void(float value) sui_slider_noop = {};
 
 float(string id, vector pos, vector size, vector minmaxsteps, float value, void(float value) action) sui_slidercontrol =
 {
-	sui_action_element(pos, size, id, sui_noop, FALSE);
+	sui_action_element(pos, size, id, sui_noop);
 	float newvalue = value;
 	
 	sui_transform_box(pos, size);
@@ -1131,7 +1178,7 @@ float(string id, vector pos, vector size, vector minmaxsteps, float value, void(
 
 void(string id, vector pos, vector size, __inout string text, __inout float cursor) sui_text_input =
 {
-	sui_action_element(pos, size, id, sui_noop, FALSE);
+	sui_action_element(pos, size, id, sui_noop);
 	if (sui_is_clicked(id)) cursor = strlen(text);
 	if (sui_is_last_clicked(id))
 	{
@@ -1177,7 +1224,7 @@ void(string id, vector size, vector contentsize, __inout vector offset, vector s
 		}
 
 		sui_fill(barpos, barsize, '0.1 0.1 0.1' * (1 - sui_is_hovered(barname)), 0.66, 0);
-		sui_action_element(barpos, barsize, barname, sui_noop, TRUE);
+		sui_action_element(barpos, barsize, barname, sui_noop, true);
 		sui_pop_frame();
 	} 
 	sui_pop_frame();
@@ -1187,7 +1234,7 @@ void(string id, vector pos, vector size, vector contentsize, __inout vector offs
 {
 	// make space for scrollbars
 	sui_push_frame(pos, size - [scrollbar_widths_y, scrollbar_widths_x]);
-	sui_action_element([0, 0], size, id, sui_noop, TRUE);
+	sui_action_element([0, 0], size, id, sui_noop, true);
 	
 	if (sui_hover_index(id) > -1)
 	{		
@@ -1275,7 +1322,7 @@ void() sui_list_view_end =
 
 string(string id, vector pos, vector size, string name, string command) sui_binder =
 {
-	sui_action_element(pos, size, id, sui_noop, FALSE);
+	sui_action_element(pos, size, id, sui_noop);
 	if (sui_is_released(id))
 	{
 		sui_start_bind(command, name);
@@ -1283,7 +1330,7 @@ string(string id, vector pos, vector size, string name, string command) sui_bind
 	
 	tokenize(findkeysforcommand(command));
 	string keyname = keynumtostring(stof(argv(0)));
-	if (keyname == "01") keyname = "unbound";
+	if (keyname == "<KEY NOT FOUND>" || keyname == "01") keyname = "";
 	
 	return keyname;
 };
