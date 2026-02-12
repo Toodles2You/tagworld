@@ -907,7 +907,7 @@ void(float char, float scan, __inout string text, __inout float cursor) sui_hand
 		text = sprintf("%s%s%s", pre_cursor, chr2str(char), post_cursor);
 		cursor += 1;
 	}
-	else if (char == 8) // backspace
+	else if (scan == K_BACKSPACE || char == 8) // backspace
 	{
 		if (cursor <= 0) return;
 		pre_cursor = substring(prev, 0, cursor - 1);
